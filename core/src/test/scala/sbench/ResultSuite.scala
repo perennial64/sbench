@@ -34,6 +34,14 @@ class ResultSuite extends munit.FunSuite {
     assert(few.lowNs < few.estimateNs && few.estimateNs < few.highNs)
   }
 
+  test("the interval stops at zero, since no code takes less than no time") {
+    val scattered = flat(1, 10, 20)
+    // too few, too scattered: the half width alone outruns the estimate
+    assert(clue(scattered.errorNs) > clue(scattered.estimateNs))
+    assertEqualsDouble(scattered.lowNs, 0.0, 1e-9)
+    assert(scattered.lowNs <= scattered.estimateNs)
+  }
+
   test("outliers are classified by distance, not just counted") {
     val result = flat(10, 11, 12, 13, 14, 15, 16, 17, 25, 40)
     val outliers = result.outliers

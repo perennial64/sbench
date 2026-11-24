@@ -1,0 +1,93 @@
+package sbench.framework
+
+import mainargs.Flag
+import mainargs.ParserForClass
+import mainargs.arg
+
+/** Global benchmark runner options.
+  *
+  * @param filter
+  *   Patterns to match against the `SuiteLabel.benchName` of every benchmark,
+  *   where no pattern at all runs them all
+  * @param color
+  *   Explicit reporter colors override, defaulting to the `NO_COLOR` variable
+  * @param detailed
+  *   Explicit override of whether to spell a result over several lines
+  */
+private[framework] final case class Options(
+    filter: Seq[String] = Nil,
+    color: Option[Boolean] = None,
+    detailed: Option[Boolean] = None,
+) {
+
+  /** Whether a benchmark, named as `SuiteLabel.benchName`, was asked for.
+    *
+    * A pattern matches a name whole, with `*` standing for any run of
+    * characters and `?` for any one. A pattern may be negated with a leading
+    * `!`, which wins over every other pattern.
+    */
+  def selects(name: String): Boolean = {
+    val (excluded, included) = filter.partition(_.startsWith("!"))
+
+    (included.isEmpty || included.exists(Options.matches(_, name))) &&
+    !excluded.exists(pattern => Options.matches(pattern.drop(1), name))
+  }
+}
+
+private[framework] object Options {
+
+  private final case class Args(
+      @arg(short = 'f', doc = "Run only benchmarks matching this pattern")
+      filter: Seq[String] = Nil,
+      @arg(doc = "Colorize the report, whatever NO_COLOR says")
+      color: Flag = Flag(),
+      @arg(name = "no-color", doc = "Leave the report uncolored")
+      noColor: Flag = Flag(),
+      @arg(doc = "Spell every result over several lines")
+      detailed: Flag = Flag(),
+      @arg(doc = "Keep every result to one line")
+      compact: Flag = Flag(),
+      @arg(doc = "Print this help")
+      help: Flag = Flag(),
+  )
+
+  private val parser = ParserForClass[Args]
+
+  /** Try to parse [[Options]] from command line input.
+    *
+    * The text is either what `--help` asked for or what went wrong.
+    */
+  def parse(args: Array[String]): Either[String, Options] =
+    parser
+      .constructEither(args.toIndexedSeq, autoPrintHelpAndExit = None)
+      .flatMap(read)
+
+  private def read(args: Args): Either[String, Options] =
+    if (args.help.value) Left(parser.helpText(customName = "sbench"))
+    else
+      for {
+        color <- either(args.color, args.noColor, "--color", "--no-color")
+        detailed <- either(args.detailed, args.compact, "--detailed", "--compact")
+      } yield Options(args.filter, color, detailed)
+
+  private def either(yes: Flag, no: Flag, yesName: String, noName: String): Either[String, Option[Boolean]] =
+    if (yes.value && no.value) Left(s"$yesName and $noName contradict each other")
+    else if (yes.value) Right(Some(true))
+    else if (no.value) Right(Some(false))
+    else Right(None)
+
+  /** Whether a glob pattern spells a name whole. */
+  private def matches(pattern: String, name: String): Boolean = {
+    val regex = new StringBuilder("^")
+
+    pattern.foreach {
+      case '*' => regex ++= ".*"
+      case '?' => regex += '.'
+      case char =>
+        if ("\\^$.|+()[]{}".contains(char)) regex += '\\'
+        regex += char
+    }
+
+    name.matches(regex.append('$').toString)
+  }
+}

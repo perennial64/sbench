@@ -1,0 +1,95 @@
+package sbench.framework
+
+class OptionsSuite extends munit.FunSuite {
+
+  private def selected(filter: String*): Seq[String] =
+    OptionsSuite.names.filter(Options(filter).selects)
+
+  test("no filter takes everything") {
+    assertEquals(selected(), OptionsSuite.names)
+  }
+
+  test("a name matches itself and nothing longer") {
+    assertEquals(selected("Basics.sum of 1M ints"), Seq("Basics.sum of 1M ints"))
+  }
+
+  test("a label takes the suite it names") {
+    assertEquals(selected("Basics*"), OptionsSuite.names.filter(_.startsWith("Basics.")))
+    assertEquals(selected("Basics"), Nil)
+  }
+
+  test("stars stand anywhere") {
+    assertEquals(selected("*per element"), Seq("Basics.sum of 1M ints, per element"))
+    assertEquals(selected("*counter*"), Seq("Threads.counter per thread", "Threads.shared counter"))
+  }
+
+  test("a question mark stands for one character") {
+    assertEquals(selected("Checks.wrong e?pectation"), Seq("Checks.wrong expectation"))
+    assertEquals(selected("Checks.wrong e?ectation"), Nil)
+  }
+
+  test("metacharacters are matched as themselves") {
+    assertEquals(selected("Basics.sum (1M)"), Seq("Basics.sum (1M)"))
+    assertEquals(selected("Basics.sum .1M."), Nil)
+  }
+
+  test("several patterns add up") {
+    assertEquals(
+      selected("Threads*", "Checks.throwing body"),
+      Seq("Threads.counter per thread", "Threads.shared counter", "Checks.throwing body"),
+    )
+  }
+
+  test("a bare command line means the defaults") {
+    assertEquals(Options.parse(Array()), Right(Options()))
+  }
+
+  test("flags and patterns are read") {
+    assertEquals(
+      Options.parse(Array("-f", "Basics*", "-f", "!*element", "--no-color", "--compact")),
+      Right(Options(Seq("Basics*", "!*element"), color = Some(false), detailed = Some(false))),
+    )
+    assertEquals(
+      Options.parse(Array("--color", "--detailed")),
+      Right(Options(color = Some(true), detailed = Some(true))),
+    )
+  }
+
+  test("opposed flags are refused") {
+    assertEquals(Options.parse(Array("--color", "--no-color")), Left("--color and --no-color contradict each other"))
+  }
+
+  test("an unknown flag is refused") {
+    assert(Options.parse(Array("--samples", "3")).isLeft)
+  }
+
+  test("help is asked for, not failed at") {
+    val help = Options.parse(Array("--help")).left.getOrElse("")
+    println(help)
+    assert(help.contains("sbench"), help)
+    assert(help.contains("--no-color"), help)
+    assert(help.contains("--help"), help)
+  }
+
+  test("help outweighs what it is asked alongside") {
+    assertEquals(Options.parse(Array("--color", "--no-color", "--help")), Options.parse(Array("--help")))
+  }
+
+  test("exclusion wins over everything else") {
+    assertEquals(selected("Threads*", "!*shared*"), Seq("Threads.counter per thread"))
+    assertEquals(selected("!Threads*"), OptionsSuite.names.filterNot(_.startsWith("Threads.")))
+  }
+}
+
+object OptionsSuite {
+
+  private val names = Seq(
+    "Basics.sum of 1M ints",
+    "Basics.sum of 1M ints, per element",
+    "Basics.sum (1M)",
+    "Threads.counter per thread",
+    "Threads.shared counter",
+    "Checks.wrong expectation",
+    "Checks.throwing body",
+  )
+}

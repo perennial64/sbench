@@ -31,7 +31,6 @@ lazy val sbench = projectMatrix
   .settings(
     name := "sbench",
     description := "sbench",
-    libraryDependencies += "com.lihaoyi" %%% "fansi" % "0.5.1",
   )
   .jvmPlatform(scalaVersions = allScalaVersions)
   .jsPlatform(
@@ -40,22 +39,58 @@ lazy val sbench = projectMatrix
   )
   .nativePlatform(scalaVersions = allScalaVersions)
 
+lazy val framework = projectMatrix
+  .in(file("framework"))
+  .dependsOn(sbench)
+  .settings(commonSettings)
+  .settings(
+    name := "sbench-framework",
+    description := "sbench suites, rendering and runner integration",
+    libraryDependencies ++= Seq(
+      "com.lihaoyi" %%% "fansi" % "0.5.1",
+      "com.lihaoyi" %%% "mainargs" % "0.7.8",
+      ("org.portable-scala" %%% "portable-scala-reflect" % "1.1.3")
+        .cross(CrossVersion.for3Use2_13),
+    ),
+  )
+  .jvmPlatform(
+    scalaVersions = allScalaVersions,
+    settings = Seq(libraryDependencies += "org.scala-sbt" % "test-interface" % "1.0"),
+  )
+  .jsPlatform(
+    scalaVersions = allScalaVersions,
+    settings = Seq(
+      scalaJSLinkerConfig ~= (_.withModuleKind(ModuleKind.CommonJSModule)),
+      libraryDependencies +=
+        ("org.scala-js" %% "scalajs-test-interface" % scalaJSVersion)
+          .cross(CrossVersion.for3Use2_13),
+    ),
+  )
+  .nativePlatform(
+    scalaVersions = allScalaVersions,
+    settings = Seq(libraryDependencies += "org.scala-native" %%% "test-interface" % nativeVersion),
+  )
+
+// Alias to be used instead of testOnly.
+lazy val bench = inputKey[Unit]("Run benchmarks")
+
 lazy val examples = projectMatrix
   .in(file("examples"))
-  .dependsOn(sbench)
+  .dependsOn(framework)
   .settings(commonSettings)
   .settings(
     name := "sbench-examples",
     description := "sbench examples",
     publish / skip := true,
+    testFrameworks := Seq(new TestFramework("sbench.framework.Framework")),
+    bench := (Test / testOnly).evaluated,
+    // One benchmark at a time, since each one measures the machine it has.
+    Test / parallelExecution := false,
   )
   .jvmPlatform(scalaVersions = Seq(scala3))
   .jsPlatform(
     scalaVersions = Seq(scala3),
-    settings = Seq(
-      scalaJSLinkerConfig ~= (_.withModuleKind(ModuleKind.CommonJSModule)),
-      scalaJSUseMainModuleInitializer := true,
-    ),
+    settings = Seq(scalaJSLinkerConfig ~= (_.withModuleKind(ModuleKind.CommonJSModule))),
   )
   .nativePlatform(
     scalaVersions = Seq(scala3),
@@ -64,7 +99,7 @@ lazy val examples = projectMatrix
 
 lazy val root = project
   .in(file("."))
-  .aggregate(sbench.projectRefs ++ examples.projectRefs: _*)
+  .aggregate(sbench.projectRefs ++ framework.projectRefs: _*)
   .settings(
     name := "sbench-root",
     publish / skip := true,
@@ -83,6 +118,9 @@ addCommandAlias(
   List(
     "clean",
     "Test/compile",
+    "examples3/Test/compile",
+    "examplesJS3/Test/compile",
+    "examplesNative3/Test/compile",
     "scalafmtAll",
     "scalafmtSbt",
   ).mkString(";", " ;", ""),

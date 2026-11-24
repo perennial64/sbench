@@ -151,7 +151,7 @@ object Bench {
     }
 
     /** Low end of the confidence interval of [[estimateNs]]. */
-    def lowNs: Double = estimateNs - errorNs
+    def lowNs: Double = math.max(0.0, estimateNs - errorNs)
 
     /** High end of the confidence interval of [[estimateNs]]. */
     def highNs: Double = estimateNs + errorNs

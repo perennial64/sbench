@@ -1,8 +1,12 @@
-package sbench
+package sbench.framework
 
 import scala.util.Failure
 import scala.util.Success
 import scala.util.Try
+
+import sbench.Bench
+import sbench.Platform
+import sbench.Suite
 
 /** Formatter of benchmark results.
   *
@@ -13,7 +17,7 @@ import scala.util.Try
   * @param detailed
   *   Whether to spell a result over several lines
   */
-final class Reporter(
+private[framework] final class Reporter(
     val names: Seq[String],
     val color: Boolean = Reporter.colorByDefault,
     val detailed: Boolean = true,
@@ -27,12 +31,10 @@ final class Reporter(
     val rendered = result match {
       case Success(value) => if (detailed) detail(name, value) else compact(name, value)
       case Failure(error) =>
-        Reporter.join(
-          Seq(
-            fansi.Bold.On(fansi.Str(Reporter.pad(name, width))),
-            fansi.Str("  "),
-            fansi.Color.Red("failed: " + Option(error.getMessage).getOrElse(error.toString)),
-          )
+        fansi.Str(
+          fansi.Bold.On(fansi.Str(Reporter.pad(name, width))),
+          fansi.Str("  "),
+          fansi.Color.Red("failed: " + Option(error.getMessage).getOrElse(error.toString)),
         )
     }
     if (color) rendered.render else rendered.plainText
@@ -44,6 +46,7 @@ final class Reporter(
     val text =
       Reporter.count(measured.length) + (if (measured.length == 1) " benchmark" else " benchmarks") +
         (if (failed > 0) ", " + Reporter.count(failed) + " failed" else "")
+
     val rendered = if (failed > 0) fansi.Color.Red(text) else fansi.Str(text)
     if (color) rendered.render else rendered.plainText
   }
@@ -98,31 +101,27 @@ final class Reporter(
       result.throughput.map(rate => "  " + Reporter.rate(rate, result.work)).getOrElse("") +
         outlierText(result.outliers)
 
-    Reporter.join(
-      Seq(
-        fansi.Bold.On(fansi.Str(Reporter.pad(name, width))),
-        fansi.Str("  "),
-        fansi.Bold.On(fansi.Str(Reporter.duration(result.estimateNs))),
-        if (unsettled(result)) fansi.Color.Yellow(fansi.Str(error)) else fansi.Str(error),
-        fansi.Color.DarkGray("  " + plan(result)),
-        if (unsettled(result)) fansi.Color.Yellow(fansi.Str(trailer)) else fansi.Str(trailer),
-      )
+    fansi.Str(
+      fansi.Bold.On(fansi.Str(Reporter.pad(name, width))),
+      fansi.Str("  "),
+      fansi.Bold.On(fansi.Str(Reporter.duration(result.estimateNs))),
+      if (unsettled(result)) fansi.Color.Yellow(fansi.Str(error)) else fansi.Str(error),
+      fansi.Color.DarkGray("  " + plan(result)),
+      if (unsettled(result)) fansi.Color.Yellow(fansi.Str(trailer)) else fansi.Str(trailer),
     )
   }
 
   private def triple(label: String, low: String, mid: String, high: String): fansi.Str =
-    Reporter.join(
-      Seq(
-        fansi.Color.DarkGray(label.trim),
-        fansi.Str(" " * (label.length - label.trim.length + 1)),
-        fansi.Str("["),
-        fansi.Str(low),
-        fansi.Str(" "),
-        fansi.Bold.On(fansi.Str(mid)),
-        fansi.Str(" "),
-        fansi.Str(high),
-        fansi.Str("]"),
-      )
+    fansi.Str(
+      fansi.Color.DarkGray(label.trim),
+      fansi.Str(" " * (label.length - label.trim.length + 1)),
+      fansi.Str("["),
+      fansi.Str(low),
+      fansi.Str(" "),
+      fansi.Bold.On(fansi.Str(mid)),
+      fansi.Str(" "),
+      fansi.Str(high),
+      fansi.Str("]"),
     )
 
   private def plan(result: Bench.Result): String = {
@@ -154,7 +153,7 @@ final class Reporter(
       result.rSquared.exists(_ < 0.99)
 }
 
-object Reporter {
+private[framework] object Reporter {
 
   /** Beyond this many benchmarks a reporter defaults to one line each. */
   val detailThreshold: Int = 20
@@ -162,24 +161,18 @@ object Reporter {
   /** Whether to colorize, honouring the `NO_COLOR` convention. */
   val colorByDefault: Boolean = Platform.env("NO_COLOR").isEmpty
 
-  /** A reporter for a suite, spelling results out only for a short one. */
-  def of(suite: Suite, color: Boolean = colorByDefault): Reporter =
-    new Reporter(suite.names, color, suite.names.length <= detailThreshold)
-
-  private def join(parts: Seq[fansi.Str]): fansi.Str = fansi.Str.join(parts)
-
   private def pad(text: String, width: Int): String =
     if (text.length >= width) text else text + " " * (width - text.length)
 
   /** Nanoseconds in the largest unit that keeps the value above one. */
-  private[sbench] def duration(ns: Double): String =
+  private def duration(ns: Double): String =
     if (ns < 1e3) sig(ns) + " ns"
     else if (ns < 1e6) sig(ns / 1e3) + " us"
     else if (ns < 1e9) sig(ns / 1e6) + " ms"
     else sig(ns / 1e9) + " s"
 
   /** Work units per second, scaled by the kind of unit. */
-  private[sbench] def rate(unitsPerSecond: Double, work: Bench.Work): String = work match {
+  private def rate(unitsPerSecond: Double, work: Bench.Work): String = work match {
     case Bench.Work.Bytes(_) => binary(unitsPerSecond) + "/s"
     case _ => si(unitsPerSecond) + " ops/s"
   }
@@ -200,7 +193,7 @@ object Reporter {
   /** Four significant digits, without using a JVM-specific
     * `java.util.Formatter`.
     */
-  private[sbench] def sig(value: Double): String = {
+  private def sig(value: Double): String = {
     val decimals =
       if (value >= 1e3) 0
       else if (value >= 1e2) 1
@@ -218,7 +211,7 @@ object Reporter {
   }
 
   /** Thousands separated, so counts stay readable. */
-  private[sbench] def count(value: Long): String = {
+  private def count(value: Long): String = {
     val digits = value.toString
     val head = digits.length % 3
     val groups =

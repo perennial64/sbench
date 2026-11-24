@@ -1,9 +1,11 @@
 package sbench
 
-import scala.util.Try
-import scala.concurrent.duration.FiniteDuration
 import scala.collection.mutable.ListBuffer
+import scala.concurrent.duration.FiniteDuration
+import scala.util.Try
+import org.portablescala.reflect.annotation.EnableReflectiveInstantiation
 
+@EnableReflectiveInstantiation
 trait Suite {
 
   private final class Entry[L <: Input.Lvl, A](val name: String, chain: Input[L, A], opts: Bench.Options) {
@@ -13,6 +15,12 @@ trait Suite {
   private val benches = ListBuffer.empty[Entry[_, _]]
 
   private var collecting = false
+
+  /** Name to group this suite's benchmarks under in reports.
+    *
+    * Defaults to be derived from suite's class name.
+    */
+  def label: String = Suite.labelOf(this)
 
   /** Append a benchmark for this suite to run.
     *
@@ -56,7 +64,7 @@ trait Suite {
     bench(name, Bench.Options(warmup, samples, threads, batch, work))(chain)
 
   /** Names of every registered benchmark, in registration order. */
-  final def names: Vector[String] = benches.toVector.map(_.name)
+  private[sbench] final def names: Vector[String] = benches.toVector.map(_.name)
 
   /** Freeze bench registration for this suite and construct lazy iterator over
     * benchmark results.
@@ -64,11 +72,23 @@ trait Suite {
     * @param filter
     *   Name filter to use
     */
-  final def collect(filter: String => Boolean = _ => true): Iterator[(String, Try[Bench.Result])] = {
+  private[sbench] final def collect(filter: String => Boolean = _ => true): Iterator[(String, Try[Bench.Result])] = {
     collecting = true
 
     benches.toVector.iterator
       .filter(e => filter(e.name))
       .map(e => (e.name, Try(e.run())))
+  }
+}
+
+object Suite {
+
+  /** Simple name of a suite's class. */
+  private def labelOf(suite: Suite): String = {
+    val fqcn = suite.getClass.getName.stripSuffix("$")
+    val simple = fqcn.substring(math.max(fqcn.lastIndexOf('.'), fqcn.lastIndexOf('$')) + 1)
+
+    if (simple.nonEmpty && !simple.forall(_.isDigit)) simple
+    else fqcn
   }
 }
