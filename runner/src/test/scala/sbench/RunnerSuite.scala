@@ -1,11 +1,7 @@
-package sbench.framework
+package sbench
 
 import scala.collection.mutable.ListBuffer
 import scala.concurrent.duration.DurationInt
-
-import sbench.Bench
-import sbench.Input
-import sbench.Suite
 
 object Quick extends Suite {
   bench("one", warmup = 0.millis, samples = 2, batch = Bench.Batch.Fixed(1)) {

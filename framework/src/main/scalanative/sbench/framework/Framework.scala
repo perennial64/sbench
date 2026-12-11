@@ -15,15 +15,15 @@ final class Framework extends sbt.testing.Framework {
   def runner(args: Array[String], remoteArgs: Array[String], loader: ClassLoader): sbt.testing.Runner =
     new SbtRunner(new Harness(args, loader), remoteArgs)
 
-  // Benchmarks are measured in the process that was asked for them, so a
-  // worker is told to do exactly what a sole runner would.
+  // A worker measures what it is handed and reports the tally back, since only
+  // the runner that was asked for the run sums it up.
   def slaveRunner(
       args: Array[String],
       remoteArgs: Array[String],
       loader: ClassLoader,
       send: String => Unit,
   ): sbt.testing.Runner =
-    runner(args, remoteArgs, loader)
+    new SbtRunner(new Harness(args, loader, Some(send)), remoteArgs)
 }
 
 private final class SbtRunner(harness: Harness, remote: Array[String]) extends sbt.testing.Runner {
@@ -35,7 +35,11 @@ private final class SbtRunner(harness: Harness, remote: Array[String]) extends s
   }
   def done(): String = harness.summary()
 
-  def receiveMessage(msg: String): Option[String] = None
+  // What a worker reports measuring, which needs no answer.
+  def receiveMessage(msg: String): Option[String] = {
+    harness.gather(msg)
+    None
+  }
 
   def serializeTask(task: Task, serializer: TaskDef => String): String = serializer(task.taskDef())
 

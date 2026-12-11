@@ -1,10 +1,7 @@
-package sbench.framework
+package sbench
 
 import scala.collection.mutable.ListBuffer
 import scala.util.Try
-
-import sbench.Bench
-import sbench.Suite
 
 /** Driver of a benchmark run.
   *
@@ -19,7 +16,7 @@ import sbench.Suite
   * @param out
   *   Where to write the report
   */
-private[framework] final class Runner(
+final class Runner(
     val suites: Seq[Suite],
     val options: Options,
     val out: String => Unit,
@@ -42,7 +39,7 @@ private[framework] final class Runner(
 
     val results = suite
       .collect(names.contains)
-      .map { (name, result) =>
+      .map { case (name, result) =>
         val entry = (Runner.key(suite, name), result)
         out(reporter.line(entry))
         entry
@@ -53,8 +50,17 @@ private[framework] final class Runner(
     results
   }
 
-  /** What the run amounts to so far. */
-  def summary(): String = synchronized(reporter.summary(measured.toList))
+  /** How many benchmarks this runner measured, and how many of those failed. */
+  def tally: Runner.Tally = synchronized(Runner.Tally(measured.length, measured.count(_._2.isFailure)))
+
+  /** What the run amounts to so far, counting whatever a host gathered from
+    * runners other than this one.
+    */
+  def summary(gathered: Runner.Tally = Runner.Tally.none): String = {
+    val whole = tally ++ gathered
+
+    synchronized(reporter.summary(whole.total, whole.failed))
+  }
 
   /** Which benchmarks of a suite the options asked for. */
   private def wanted(suite: Suite): Seq[String] =
@@ -64,7 +70,20 @@ private[framework] final class Runner(
   private def color: Boolean = options.color.getOrElse(Reporter.colorByDefault)
 }
 
-private[framework] object Runner {
+object Runner {
+
+  /** How much of a run was measured, as a host gathering several parts counts
+    * it.
+    */
+  final case class Tally(total: Int, failed: Int) {
+    def ++(other: Tally): Tally = Tally(total + other.total, failed + other.failed)
+  }
+
+  object Tally {
+
+    /** Nothing measured, which is what a host that gathered nothing adds. */
+    val none: Tally = Tally(0, 0)
+  }
 
   /** How a benchmark is named, both to a filter and in a report. */
   private def key(suite: Suite, name: String): String = suite.label + "." + name

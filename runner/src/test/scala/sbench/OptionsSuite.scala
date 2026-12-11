@@ -1,4 +1,4 @@
-package sbench.framework
+package sbench
 
 class OptionsSuite extends munit.FunSuite {
 

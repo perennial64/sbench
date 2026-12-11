@@ -6,6 +6,8 @@ import scala.util.Try
 import org.portablescala.reflect.Reflect
 import sbench.Bench
 import sbench.Input
+import sbench.Options
+import sbench.Runner
 import sbench.Suite
 import sbt.testing.Event
 import sbt.testing.EventHandler
@@ -39,8 +41,16 @@ private[framework] final class BenchEvent(task: TaskDef, name: String, outcome: 
   def duration(): Long = -1L
 }
 
-/** A run of benchmarks a host asks for one suite at a time. */
-private[framework] final class Harness(val args: Array[String], loader: ClassLoader) {
+/** A run of benchmarks a host asks for one suite at a time.
+  *
+  * A host may take the run apart across several processes, measuring in workers
+  * and summing up in the one that asked.
+  */
+private[framework] final class Harness(
+    val args: Array[String],
+    loader: ClassLoader,
+    report: Option[String => Unit] = None,
+) {
 
   private val asked: Either[String, Options] = Options.parse(args)
 
@@ -55,6 +65,9 @@ private[framework] final class Harness(val args: Array[String], loader: ClassLoa
   private var found: Map[String, Suite] = Map.empty
 
   private var spoken = false
+
+  /** What workers reported measuring, which is nothing in a sole runner. */
+  private var gathered: Runner.Tally = Runner.Tally.none
 
   /** Take on every suite a host has found, so that one runner measures them
     * all, laid out and summed up as the single run it is.
@@ -96,7 +109,19 @@ private[framework] final class Harness(val args: Array[String], loader: ClassLoa
   /** What the whole run amounted to, for a host to put last, or nothing at all
     * when it was never a run to begin with.
     */
-  def summary(): String = synchronized(runner.fold("")(_.summary()))
+  def summary(): String = synchronized {
+    report match {
+      case Some(send) =>
+        runner.foreach(driver => send(Harness.encode(driver.tally)))
+        ""
+      case None => runner.fold("")(_.summary(gathered))
+    }
+  }
+
+  /** Take on what a worker reported measuring. */
+  def gather(message: String): Unit = synchronized {
+    gathered = gathered ++ Harness.decode(message)
+  }
 
   /** The suite a host named, however it happens to be declared. */
   private def load(task: TaskDef): Option[Suite] = {
@@ -120,6 +145,19 @@ private[framework] final class Harness(val args: Array[String], loader: ClassLoa
 }
 
 private[framework] object Harness {
+
+  /** A tally as a worker sends it, which is two counts and nothing else. */
+  private def encode(tally: Runner.Tally): String = s"${tally.total} ${tally.failed}"
+
+  /** A tally as the runner that gathers it reads it back, where anything but
+    * the two counts it sent counts for nothing.
+    */
+  private def decode(message: String): Runner.Tally =
+    message.split(' ') match {
+      case Array(total, failed) =>
+        Try(Runner.Tally(total.toInt, failed.toInt)).getOrElse(Runner.Tally.none)
+      case _ => Runner.Tally.none
+    }
 
   /** How a measured benchmark reads to a host. */
   private def event(task: TaskDef, name: String, result: Try[Bench.Result]): Event =

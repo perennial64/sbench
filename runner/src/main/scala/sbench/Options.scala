@@ -1,4 +1,4 @@
-package sbench.framework
+package sbench
 
 import mainargs.Flag
 import mainargs.ParserForClass
@@ -14,7 +14,7 @@ import mainargs.arg
   * @param detailed
   *   Explicit override of whether to spell a result over several lines
   */
-private[framework] final case class Options(
+final case class Options(
     filter: Seq[String] = Nil,
     color: Option[Boolean] = None,
     detailed: Option[Boolean] = None,
@@ -34,7 +34,7 @@ private[framework] final case class Options(
   }
 }
 
-private[framework] object Options {
+object Options {
 
   private final case class Args(
       @arg(short = 'f', doc = "Run only benchmarks matching this pattern")

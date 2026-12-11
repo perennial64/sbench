@@ -1,12 +1,8 @@
-package sbench.framework
+package sbench
 
 import scala.util.Failure
 import scala.util.Success
 import scala.util.Try
-
-import sbench.Bench
-import sbench.Platform
-import sbench.Suite
 
 /** Formatter of benchmark results.
   *
@@ -17,7 +13,7 @@ import sbench.Suite
   * @param detailed
   *   Whether to spell a result over several lines
   */
-private[framework] final class Reporter(
+private[sbench] final class Reporter(
     val names: Seq[String],
     val color: Boolean = Reporter.colorByDefault,
     val detailed: Boolean = true,
@@ -41,10 +37,14 @@ private[framework] final class Reporter(
   }
 
   /** What a completed run amounted to. */
-  def summary(measured: Seq[(String, Try[Bench.Result])]): String = {
-    val failed = measured.count(_._2.isFailure)
+  def summary(measured: Seq[(String, Try[Bench.Result])]): String =
+    summary(measured.length, measured.count(_._2.isFailure))
+
+  /** What a run of this tally amounted to, for one gathered in several parts.
+    */
+  def summary(total: Int, failed: Int): String = {
     val text =
-      Reporter.count(measured.length) + (if (measured.length == 1) " benchmark" else " benchmarks") +
+      Reporter.count(total) + (if (total == 1) " benchmark" else " benchmarks") +
         (if (failed > 0) ", " + Reporter.count(failed) + " failed" else "")
 
     val rendered = if (failed > 0) fansi.Color.Red(text) else fansi.Str(text)
@@ -153,7 +153,7 @@ private[framework] final class Reporter(
       result.rSquared.exists(_ < 0.99)
 }
 
-private[framework] object Reporter {
+private[sbench] object Reporter {
 
   /** Beyond this many benchmarks a reporter defaults to one line each. */
   val detailThreshold: Int = 20
