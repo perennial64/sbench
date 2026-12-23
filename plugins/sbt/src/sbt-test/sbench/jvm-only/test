@@ -1,0 +1,12 @@
+# Tests run alone, and never measure anything
+> test
+$ absent target/ran-passing
+
+# Options go to sbench as they are, and a benchmark runs forked
+> bench -f Passing.* --compact
+$ exists target/ran-passing
+
+# A failing benchmark fails the run
+-> bench -f Failing.*
+-> bench
+

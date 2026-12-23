@@ -1,11 +1,9 @@
 package sbench.examples
 
 import scala.collection.mutable.ListBuffer
-import scala.concurrent.duration.DurationInt
 
-import sbench.Bench
 import sbench.Input
-import sbench.Suite
+import sbench.Bench.Batch
 
 /** Composing inputs that are rebuilt at different rates.
   *
@@ -20,7 +18,7 @@ import sbench.Suite
   * So reach for this level only when building the state is cheap next to the
   * body, or when the body cannot be benched any other way.
   */
-object State extends Suite {
+object State extends sbench.Suite {
 
   /** Several levels at once, with the finer ones derived from the coarser:
     *
@@ -29,12 +27,7 @@ object State extends Suite {
     *   - the sink grows with every append, so each batch starts over
     *   - the scratch array has to start out blank for every invocation
     */
-  bench(
-    "table lookup into a buffer",
-    warmup = 200.millis,
-    samples = 10,
-    batch = Bench.Batch.Fixed(50_000),
-  ) {
+  bench("table lookup into a buffer", batch = Batch.Fixed(50_000)) {
     for {
       table <- Input.perTrial(Array.tabulate(1 << 16)(i => (i * 2654435761L) & 0xffffL))
       width <- Input.perTrial(4)
@@ -55,7 +48,7 @@ object State extends Suite {
   /** State that has to be given back takes a release, which runs outside the
     * timed region for every level but the finest.
     */
-  bench("released state", warmup = 100.millis, samples = 5) {
+  bench("released state") {
     for {
       pooled <- Input.perBatch(ListBuffer.fill(64)(0), (buffer: ListBuffer[Int]) => buffer.clear())
     } yield pooled.length
@@ -66,7 +59,7 @@ object State extends Suite {
     * to: a body whose result is never checked can be optimized away to nothing
     * and still report a plausible number.
     */
-  bench("verified sum", warmup = 100.millis, samples = 5) {
+  bench("verified sum") {
     (for {
       numbers <- Input.perTrial(Array.range(0, 1000))
     } yield numbers.sum).verify("sums to 499500")(_ == 499500)

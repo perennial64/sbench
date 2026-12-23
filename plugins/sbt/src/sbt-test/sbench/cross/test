@@ -1,0 +1,11 @@
+> jvm/bench
+> js/bench
+> nat/bench -f Built.*
+
+# Benchmarks and tests build Scala Native binaries of their own
+> nat/Test/nativeLink
+$ exists native/target/scala-3.3.7/nat-test
+$ exists native/target/scala-3.3.7/bench/nat-test
+
+# Every project at once, one at a time
+> bench --compact

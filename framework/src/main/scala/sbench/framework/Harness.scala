@@ -118,6 +118,15 @@ private[framework] final class Harness(
     }
   }
 
+  /** Tell whoever listened to the run what it amounted to, for a host that
+    * would drop a summary handed back to it.
+    */
+  def announce(): Unit = synchronized {
+    val text = summary()
+
+    if (text.nonEmpty) sink(text)
+  }
+
   /** Take on what a worker reported measuring. */
   def gather(message: String): Unit = synchronized {
     gathered = gathered ++ Harness.decode(message)

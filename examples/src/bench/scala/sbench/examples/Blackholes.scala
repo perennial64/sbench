@@ -1,9 +1,6 @@
 package sbench.examples
 
-import scala.concurrent.duration.DurationInt
-
 import sbench.Input
-import sbench.Suite
 
 /** Keeping alive the values a body computes along the way.
   *
@@ -17,11 +14,11 @@ import sbench.Suite
   * threads gets one each. A single sink written from several threads leads to
   * cache line contention, which a benchmark would then be measuring instead.
   */
-object Blackholes extends Suite {
+object Blackholes extends sbench.Suite {
 
   /** Two results, with one consumed through a blackhole and the other returned.
     */
-  bench("sunk results", warmup = 200.millis, samples = 10) {
+  bench("sunk results") {
     for {
       numbers <- Input.perTrial(Array.range(0, 8))
       bh <- Input.blackhole
@@ -41,7 +38,7 @@ object Blackholes extends Suite {
   }
 
   /** The same work, but packed into a tuple to return them both. */
-  bench("tupled results", warmup = 200.millis, samples = 10) {
+  bench("tupled results") {
     for {
       numbers <- Input.perTrial(Array.range(0, 8))
     } yield {

@@ -4,14 +4,13 @@ import scala.concurrent.duration.DurationInt
 
 import sbench.Bench
 import sbench.Input
-import sbench.Suite
 
 /** What a benchmark that goes wrong looks like.
   *
   * A failing check, or a body that throws, is reported in place of that one
   * result and does not stop the rest of the suite.
   */
-object Checks extends Suite {
+object Checks extends sbench.Suite {
 
   /** `verify` states what a body should produce. It runs once, outside any
     * measurement, so it costs nothing in the timed loop.

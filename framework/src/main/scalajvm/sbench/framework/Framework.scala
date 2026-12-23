@@ -23,7 +23,14 @@ private final class SbtRunner(harness: Harness, remote: Array[String]) extends s
     harness.plan(taskDefs)
     taskDefs.map(task => new SbtTask(harness, task): Task)
   }
-  def done(): String = harness.summary()
+
+  // sbt drops what `done` returns when tests are forked, which benchmarks are
+  // (https://github.com/sbt/sbt/issues/3510), so the summary goes to the run's
+  // loggers like every other report line, which a forked run still has then.
+  def done(): String = {
+    harness.announce()
+    ""
+  }
 }
 
 private final class SbtTask(harness: Harness, task: TaskDef) extends Task {

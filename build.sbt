@@ -1,6 +1,5 @@
 import org.scalajs.linker.interface.ModuleKind
 import scala.scalanative.build.LTO
-import scala.scalanative.build.Mode
 
 val scala212 = "2.12.20"
 val scala213 = "2.13.17"
@@ -86,21 +85,81 @@ lazy val framework = projectMatrix
     settings = Seq(libraryDependencies += "org.scala-native" %%% "test-interface" % nativeVersion),
   )
 
-// Alias to be used instead of testOnly
-lazy val bench = inputKey[Unit]("Run benchmarks")
+/** The library version a build tool plugin adds to the builds it is used in. */
+def buildInfo(pkg: String) = Seq(
+  buildInfoKeys := Seq[BuildInfoKey](organization, version),
+  buildInfoPackage := pkg,
+  buildInfoOptions += BuildInfoOption.PackagePrivate,
+)
+
+lazy val pluginRuntime: Seq[ProjectReference] =
+  Seq(core, runner, framework).flatMap { matrix =>
+    Seq(matrix.jvm(scala3), matrix.js(scala3), matrix.native(scala3)).map(p => p: ProjectReference)
+  }
+
+lazy val sbtSBench = project
+  .in(file("plugins/sbt"))
+  .enablePlugins(SbtPlugin, BuildInfoPlugin)
+  .settings(buildInfo("sbench.sbtplugin"))
+  .settings(
+    name := "sbt-sbench",
+    description := "sbench benchmarks in sbt, apart from tests",
+    scalaVersion := scala212,
+    scalacOptions ++= Seq("-deprecation", "-feature", "-unchecked", "-Xlint"),
+    pluginCrossBuild / sbtVersion := "1.9.0",
+    addSbtPlugin("org.portable-scala" % "sbt-platform-deps" % "1.0.2"),
+    libraryDependencies ++= Seq(
+      Defaults.sbtPluginExtra(
+        "org.scala-js" % "sbt-scalajs" % scalaJSVersion % Provided,
+        (pluginCrossBuild / sbtBinaryVersion).value,
+        scalaBinaryVersion.value,
+      ),
+      Defaults.sbtPluginExtra(
+        "org.scala-native" % "sbt-scala-native" % nativeVersion % Provided,
+        (pluginCrossBuild / sbtBinaryVersion).value,
+        scalaBinaryVersion.value,
+      ),
+    ),
+    scriptedLaunchOpts ++= Seq(
+      "-Xmx1g",
+      s"-Dplugin.version=${version.value}",
+      s"-Dscalajs.version=$scalaJSVersion",
+      s"-Dnative.version=$nativeVersion",
+      s"-Dscala.version=$scala3",
+    ),
+    scriptedBufferLog := false,
+    scriptedDependencies := scriptedDependencies
+      .dependsOn(pluginRuntime.map(_ / publishLocal): _*)
+      .value,
+  )
+
+lazy val millSBench = project
+  .in(file("plugins/mill"))
+  .enablePlugins(BuildInfoPlugin)
+  .settings(buildInfo("sbench.mill"))
+  .settings(
+    name := "mill-sbench",
+    moduleName := "mill-sbench_mill1",
+    description := "sbench benchmarks in Mill, as test modules of their own",
+    scalaVersion := "3.9.0",
+    scalacOptions ++= Seq("-deprecation", "-feature", "-unchecked", "-Wunused:all"),
+    libraryDependencies += "com.lihaoyi" %% "mill-libs" % "1.3.0" % Provided,
+    conflictWarning := ConflictWarning.disable,
+  )
 
 lazy val examples = projectMatrix
   .in(file("examples"))
+  .enablePlugins(SBenchPlugin)
   .dependsOn(framework)
   .settings(commonSettings)
   .settings(
     name := "sbench-examples",
     description := "sbench examples",
     publish / skip := true,
-    testFrameworks := Seq(new TestFramework("sbench.framework.Framework")),
-    bench := (Test / testOnly).evaluated,
-    // One benchmark at a time, since each one measures the machine it has
-    Test / parallelExecution := false,
+    // The framework project above, in place of a published one
+    libraryDependencies ~= (_.filterNot(_.name == "sbench-framework")),
+    // scalafmt only knows Compile and Test on its own
+    ScalafmtPlugin.scalafmtConfigSettings(Bench),
   )
   .jvmPlatform(scalaVersions = Seq(scala3))
   .jsPlatform(
@@ -109,15 +168,25 @@ lazy val examples = projectMatrix
   )
   .nativePlatform(
     scalaVersions = Seq(scala3),
-    settings = Seq(nativeConfig ~= (_.withMode(Mode.releaseFast).withLTO(LTO.thin))),
+    // Only the benchmarks' release build links with LTO. Enabling it for tests
+    // fails on Scala Native 0.5.8 to 0.5.12 due to a known issue, fixed in 0.5.13
+    // (https://github.com/scala-native/scala-native/pull/5117)
+    settings = Seq(Bench / nativeConfig ~= (_.withLTO(LTO.thin))),
   )
 
 lazy val root = project
   .in(file("."))
-  .aggregate(core.projectRefs ++ runner.projectRefs ++ framework.projectRefs: _*)
+  .aggregate(
+    core.projectRefs ++ runner.projectRefs ++ framework.projectRefs ++ examples.projectRefs ++
+      Seq[ProjectReference](sbtSBench, millSBench): _*
+  )
   .settings(
     name := "sbench-root",
     publish / skip := true,
+    // Benchmarks live apart from Compile, so `compile` would otherwise skip them
+    Compile / compile := (Compile / compile)
+      .dependsOn(examples.projectRefs.map(_ / Bench / compile): _*)
+      .value,
   )
 
 addCommandAlias("fmt", List("scalafmtAll", "scalafmtSbt").mkString(";", " ;", ""))
@@ -133,9 +202,6 @@ addCommandAlias(
   List(
     "clean",
     "Test/compile",
-    "examples3/Test/compile",
-    "examplesJS3/Test/compile",
-    "examplesNative3/Test/compile",
     "scalafmtAll",
     "scalafmtSbt",
   ).mkString(";", " ;", ""),
