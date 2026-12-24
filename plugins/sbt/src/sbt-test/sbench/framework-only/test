@@ -1,6 +1,6 @@
 # Options reach the framework after `--`, and a benchmark runs forked
 > testOnly * -- -f Passing.* --compact
-$ exists target/ran-passing
+$ exists markers/ran-passing
 
 # A failing benchmark fails the run
 -> testOnly Failing

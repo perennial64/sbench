@@ -7,6 +7,9 @@ lazy val root = project
     testFrameworks += new TestFramework("sbench.framework.Framework"),
     Test / fork := true,
     Test / parallelExecution := false,
-    // Only a forked JVM sees this
-    Test / javaOptions += "-Dsbench.forked=true",
+    // Only a forked JVM sees these, and sbt 1 and 2 put `target` apart
+    Test / javaOptions ++= Seq(
+      "-Dsbench.forked=true",
+      s"-Dsbench.markers=${(baseDirectory.value / "markers").getAbsolutePath}",
+    ),
   )

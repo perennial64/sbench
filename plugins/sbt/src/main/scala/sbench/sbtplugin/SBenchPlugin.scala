@@ -1,7 +1,5 @@
 package sbench.sbtplugin
 
-import org.portablescala.sbtplatformdeps.PlatformDepsPlugin
-import org.portablescala.sbtplatformdeps.PlatformDepsPlugin.autoImport._
 import sbt.Keys._
 import sbt._
 
@@ -12,7 +10,7 @@ import sbt._
   */
 object SBenchPlugin extends AutoPlugin {
 
-  override def requires: Plugins = plugins.JvmPlugin && PlatformDepsPlugin
+  override def requires: Plugins = Compat.requires
 
   override def trigger: PluginTrigger = noTrigger
 
@@ -35,20 +33,17 @@ object SBenchPlugin extends AutoPlugin {
 
   override def projectConfigurations: Seq[Configuration] = Seq(Bench)
 
-  override def globalSettings: Seq[Setting[_]] = Seq(
+  override def globalSettings: Compat.Settings = Seq(
     concurrentRestrictions += Tags.exclusive(Measuring)
   )
 
-  override def projectSettings: Seq[Setting[_]] =
-    inConfig(Bench)(Defaults.testSettings) ++ Seq(
-      libraryDependencies += BuildInfo.organization %%% "sbench-framework" % BuildInfo.version % Bench,
+  override def projectSettings: Compat.Settings =
+    inConfig(Bench)(Defaults.testSettings) ++ Compat.settings(grouping) ++ Seq(
       Bench / testFrameworks := Seq(framework),
       Bench / parallelExecution := false,
       Bench / fork := true,
       Bench / testOnly / tags += Measuring -> 1,
-      Bench / testOnly / testGrouping := grouping.value,
       Bench / test / tags += Measuring -> 1,
-      Bench / test / testGrouping := grouping.value,
       bench := Def.inputTaskDyn {
         val options = Def.spaceDelimited("<SBench option>").parsed
         (Bench / testOnly).toTask((Seq("*", "--") ++ options).mkString(" ", " ", ""))

@@ -17,7 +17,7 @@ object SBenchScalaJSPlugin extends AutoPlugin {
   override def requires: Plugins =
     SBenchPlugin && (if (available) ScalaJSWiring.plugin else Unavailable)
 
-  override def projectSettings: Seq[Setting[_]] =
+  override def projectSettings: Compat.Settings =
     if (available) ScalaJSWiring.settings else Nil
 }
 
@@ -31,7 +31,7 @@ object SBenchScalaNativePlugin extends AutoPlugin {
   override def requires: Plugins =
     SBenchPlugin && (if (available) ScalaNativeWiring.plugin else Unavailable)
 
-  override def projectSettings: Seq[Setting[_]] =
+  override def projectSettings: Compat.Settings =
     if (available) ScalaNativeWiring.settings else Nil
 }
 
@@ -57,7 +57,7 @@ private object ScalaJSWiring {
 
   def plugin: AutoPlugin = ScalaJSPlugin
 
-  def settings: Seq[Setting[_]] =
+  def settings: Compat.Settings =
     inConfig(Bench)(ScalaJSPlugin.testConfigSettings) ++ Seq(
       Bench / scalaJSStage := FullOptStage,
       Bench / fork := false,
@@ -75,11 +75,10 @@ private object ScalaNativeWiring {
 
   def plugin: AutoPlugin = ScalaNativePlugin
 
-  def settings: Seq[Setting[_]] =
+  def settings: Compat.Settings =
     inConfig(Bench)(ScalaNativePluginInternal.scalaNativeTestSettings) ++ Seq(
       Bench / crossTarget := crossTarget.value / "bench",
-      Bench / nativeConfig := {
-        val config = (Bench / nativeConfig).value
+      Bench / nativeConfig ~= { config =>
         if (sys.env.contains("SCALANATIVE_MODE")) config else config.withMode(Mode.releaseFast)
       },
       Bench / fork := false,

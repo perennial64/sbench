@@ -104,29 +104,32 @@ lazy val sbtSBench = project
   .settings(
     name := "sbt-sbench",
     description := "sbench benchmarks in sbt, apart from tests",
+    crossScalaVersions := Seq(scala212, SbtLine.sbt2Scala),
     scalaVersion := scala212,
-    scalacOptions ++= Seq("-deprecation", "-feature", "-unchecked", "-Xlint"),
-    pluginCrossBuild / sbtVersion := "1.9.0",
-    addSbtPlugin("org.portable-scala" % "sbt-platform-deps" % "1.0.2"),
-    libraryDependencies ++= Seq(
-      Defaults.sbtPluginExtra(
-        "org.scala-js" % "sbt-scalajs" % scalaJSVersion % Provided,
-        (pluginCrossBuild / sbtBinaryVersion).value,
-        scalaBinaryVersion.value,
-      ),
-      Defaults.sbtPluginExtra(
-        "org.scala-native" % "sbt-scala-native" % nativeVersion % Provided,
-        (pluginCrossBuild / sbtBinaryVersion).value,
-        scalaBinaryVersion.value,
-      ),
-    ),
-    scriptedLaunchOpts ++= Seq(
-      "-Xmx1g",
-      s"-Dplugin.version=${version.value}",
-      s"-Dscalajs.version=$scalaJSVersion",
-      s"-Dnative.version=$nativeVersion",
-      s"-Dscala.version=$scala3",
-    ),
+    scalacOptions ++= Seq("-deprecation", "-feature", "-unchecked") ++
+      (if (scalaBinaryVersion.value == "2.12") Seq("-Xlint") else Seq("-Wunused:all")),
+    pluginCrossBuild / sbtVersion := SbtLine.of(scalaBinaryVersion.value).sbt,
+    // Platform plugins are wired only when a build has them, so never forced on
+    // one, while sbt 1 needs sbt-platform-deps to cross a dependency at all
+    libraryDependencies ++= {
+      val line = SbtLine.of(scalaBinaryVersion.value)
+      val platformDeps =
+        if (line.platformDeps) Seq("org.portable-scala" % "sbt-platform-deps" % "1.0.2") else Nil
+      (platformDeps ++ Seq(
+        "org.scala-js" % "sbt-scalajs" % line.scalaJS % Provided,
+        "org.scala-native" % "sbt-scala-native" % line.native % Provided,
+      )).map(Defaults.sbtPluginExtra(_, (pluginCrossBuild / sbtBinaryVersion).value, scalaBinaryVersion.value))
+    },
+    scriptedLaunchOpts ++= {
+      val line = SbtLine.of(scalaBinaryVersion.value)
+      Seq(
+        "-Xmx1g",
+        s"-Dplugin.version=${version.value}",
+        s"-Dscalajs.version=${line.scalaJS}",
+        s"-Dnative.version=${line.native}",
+        s"-Dscala.version=$scala3",
+      )
+    },
     scriptedBufferLog := false,
     scriptedDependencies := scriptedDependencies
       .dependsOn(pluginRuntime.map(_ / publishLocal): _*)

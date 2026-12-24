@@ -1,6 +1,6 @@
 object Helpers {
   def ran(name: String): Unit = {
-    val marker = new java.io.File("target", "ran-" + name)
+    val marker = new java.io.File(sys.props("sbench.markers"), "ran-" + name)
     marker.getParentFile.mkdirs()
     marker.createNewFile()
     ()
