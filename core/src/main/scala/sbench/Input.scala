@@ -112,11 +112,11 @@ object Input {
   /** Blackhole sink, one per thread a bench runs on. */
   def blackhole: Input[Thread, Blackhole] = new Input(Sink)
 
-  /** No state. */
-  val empty: Input[Trial, Unit] = perTrial(())
-
   /** Release nothing. */
   private val noRelease: Any => Unit = _ => ()
+
+  /** No state. */
+  val empty: Input[Trial, Unit] = perTrial(())
 
   /** Thrown when a [[Input.verify]] check does not hold. */
   final class VerificationFailed(val label: String) extends RuntimeException("benchmark verification failed: " + label)
@@ -191,10 +191,10 @@ object Input {
   /** Release what a stage built, in the order it was reported. */
   private[sbench] def release(staged: Staged): Unit = staged.releases.foreach(_())
 
-  private val trialStage = 0
-  private val threadStage = 1
-  private val batchStage = 2
-  private val invocationStage = 3
+  private final val trialStage = 0
+  private final val threadStage = 1
+  private final val batchStage = 2
+  private final val invocationStage = 3
 
   private[sbench] sealed trait Node
   private final case class Pure(value: Any) extends Node
