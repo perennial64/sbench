@@ -26,7 +26,7 @@ class RunnerSuite extends munit.FunSuite {
   private val escape = 27.toChar.toString
 
   /** Drive a run the way a host does: suite by suite, summed up at the end. */
-  private def run(options: Options): (List[String], Seq[String]) = {
+  private def runAll(options: Options): (List[String], Seq[String]) = {
     val written = ListBuffer.empty[String]
     val suites = Seq(Quick, Broken)
     val runner = new Runner(suites, options, written += _)
@@ -35,6 +35,13 @@ class RunnerSuite extends munit.FunSuite {
     written += runner.summary()
 
     (written.toList, measured.map(_._1))
+  }
+
+  /** A run as reported, leaving out what the build it runs in warns of. */
+  private def run(options: Options): (List[String], Seq[String]) = {
+    val (written, measured) = runAll(options)
+
+    (written.filterNot(_.startsWith("warning: ")), measured)
   }
 
   test("every benchmark is named by its suite and reported in order") {
@@ -61,6 +68,22 @@ class RunnerSuite extends munit.FunSuite {
     val (written, measured) = run(Options(filter = Seq("absent*"), color = Some(false)))
 
     assertEquals(measured, Nil)
+    assertEquals(written, List("0 benchmarks"))
+  }
+
+  test("a build that skews results is warned of once, ahead of any of them") {
+    val (written, _) = runAll(Options(color = Some(false)))
+    val warnings = written.filter(_.startsWith("warning: "))
+
+    Platform.buildWarning match {
+      case Some(text) => assertEquals(warnings, List("warning: " + text)); assertEquals(written.head, warnings.head)
+      case None => assertEquals(warnings, Nil)
+    }
+  }
+
+  test("a run measuring nothing has nothing to warn of") {
+    val (written, _) = runAll(Options(filter = Seq("absent*"), color = Some(false)))
+
     assertEquals(written, List("0 benchmarks"))
   }
 

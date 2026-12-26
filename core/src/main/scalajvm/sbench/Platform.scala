@@ -34,4 +34,9 @@ private[sbench] object Platform {
     * call site is hot.
     */
   val warmup: FiniteDuration = 3.seconds
+
+  /** Why this build would not measure what it ships, if it would not. Nothing
+    * on the JVM, whose JIT compiles the same bytecode however it was built.
+    */
+  val buildWarning: Option[String] = None
 }

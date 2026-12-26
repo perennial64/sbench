@@ -39,4 +39,11 @@ private[sbench] object Platform {
 
   /** Fill caches and train branch predictors. */
   val warmup: FiniteDuration = 250.millis
+
+  /** Why this build would not measure what it ships, if it would not: a debug
+    * build skips optimization altogether.
+    */
+  val buildWarning: Option[String] =
+    if (LinktimeInfo.releaseMode) None
+    else Some("built in debug mode, so results do not reflect production code: build in a release mode")
 }

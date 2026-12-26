@@ -36,6 +36,12 @@ private[sbench] final class Reporter(
     if (color) rendered.render else rendered.plainText
   }
 
+  /** Something that holds for the whole run and casts doubt on its results. */
+  def warning(text: String): String = {
+    val rendered = fansi.Color.Yellow("warning: " + text)
+    if (color) rendered.render else rendered.plainText
+  }
+
   /** What a completed run amounted to. */
   def summary(measured: Seq[(String, Try[Bench.Result])]): String =
     summary(measured.length, measured.count(_._2.isFailure))

@@ -31,11 +31,15 @@ final class Runner(
 
   private val measured = ListBuffer.empty[(String, Try[Bench.Result])]
 
+  private var warned = false
+
   /** Measure one suite of the run, reporting each benchmark the options asked
     * for as it goes, where a suite they left out measures nothing.
     */
   def measure(suite: Suite): Seq[(String, Try[Bench.Result])] = synchronized {
     val names = wanted(suite).toSet
+
+    if (names.nonEmpty) warnOnce()
 
     val results = suite
       .collect(names.contains)
@@ -61,6 +65,15 @@ final class Runner(
 
     synchronized(reporter.summary(whole.total, whole.failed))
   }
+
+  /** Say what makes the whole run suspect before its first measurement, and
+    * only then, so that a run measuring nothing has nothing to warn of.
+    */
+  private def warnOnce(): Unit =
+    if (!warned) {
+      warned = true
+      Platform.buildWarning.foreach(text => out(reporter.warning(text)))
+    }
 
   /** Which benchmarks of a suite the options asked for. */
   private def wanted(suite: Suite): Seq[String] =

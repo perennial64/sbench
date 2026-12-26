@@ -32,4 +32,11 @@ private[sbench] object Platform {
 
   /** V8 tiers up through Sparkplug and Maglev to TurboFan. */
   val warmup: FiniteDuration = 1.second
+
+  /** Why this build would not measure what it ships, if it would not: code
+    * linked without the optimizer runs slower, and not uniformly so.
+    */
+  val buildWarning: Option[String] =
+    if (scala.scalajs.LinkingInfo.productionMode) None
+    else Some("linked without full optimization, so results do not reflect production code: link with fullLinkJS")
 }
