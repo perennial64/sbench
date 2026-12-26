@@ -7,9 +7,30 @@ val scala3 = "3.3.7"
 
 val allScalaVersions = Seq(scala212, scala213, scala3)
 
-ThisBuild / organization := "xyz.perennial"
-ThisBuild / organizationName := "perennial"
+ThisBuild / organization := "io.github.perennial64"
+ThisBuild / organizationName := "perennial64"
 ThisBuild / version := "0.1.0-SNAPSHOT"
+
+ThisBuild / homepage := Some(url("https://github.com/perennial64/sbench"))
+ThisBuild / licenses := Seq(License.MIT)
+ThisBuild / scmInfo := Some(
+  ScmInfo(url("https://github.com/perennial64/sbench"), "scm:git:https://github.com/perennial64/sbench.git")
+)
+
+ThisBuild / developers := List(
+  Developer(
+    "perennial64",
+    "perennial64",
+    "348435619+perennial64@users.noreply.github.com",
+    url("https://github.com/perennial64"),
+  )
+)
+
+ThisBuild / publishTo := {
+  if (isSnapshot.value) Some("central-snapshots".at("https://central.sonatype.com/repository/maven-snapshots/"))
+  else localStaging.value
+}
+
 ThisBuild / scalaVersion := scala3
 ThisBuild / versionScheme := Some("early-semver")
 
@@ -18,7 +39,7 @@ lazy val commonSettings = Seq(
   scalacOptions ++=
     (CrossVersion.partialVersion(scalaVersion.value) match {
       case Some((2, _)) => Seq("-Xlint")
-      case _ => Seq("-source:3.3", "-Wunused:all")
+      case _ => Seq("-source:3.3", "-Wunused:all", "-Ysafe-init")
     }),
   libraryDependencies += "org.scalameta" %%% "munit" % "1.2.0" % Test,
   testFrameworks += new TestFramework("munit.Framework"),
@@ -207,5 +228,15 @@ addCommandAlias(
     "Test/compile",
     "scalafmtAll",
     "scalafmtSbt",
+  ).mkString(";", " ;", ""),
+)
+
+// Every artifact once, signed as Central requires
+addCommandAlias(
+  "publishAll",
+  List(
+    "publishSigned",
+    s"++${SbtLine.sbt2Scala} sbtSBench/publishSigned",
+    s"++$scala212",
   ).mkString(";", " ;", ""),
 )

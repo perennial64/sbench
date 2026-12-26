@@ -4,6 +4,6 @@ package sbench.sbtplugin
   * this build uses the plugin's sources.
   */
 private[sbtplugin] object BuildInfo {
-  val organization: String = "xyz.perennial"
+  val organization: String = "io.github.perennial64"
   val version: String = "in-build"
 }

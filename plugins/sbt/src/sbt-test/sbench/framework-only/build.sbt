@@ -3,7 +3,7 @@ lazy val root = project
   .in(file("."))
   .settings(
     scalaVersion := sys.props("scala.version"),
-    libraryDependencies += "xyz.perennial" %% "sbench-framework" % sys.props("plugin.version") % Test,
+    libraryDependencies += "io.github.perennial64" %% "sbench-framework" % sys.props("plugin.version") % Test,
     testFrameworks += new TestFramework("sbench.framework.Framework"),
     Test / fork := true,
     Test / parallelExecution := false,

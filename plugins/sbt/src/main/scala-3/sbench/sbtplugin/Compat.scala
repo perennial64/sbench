@@ -25,4 +25,3 @@ private[sbtplugin] object Compat {
     Bench / testPersistentWorker := false,
   )
 }
-
