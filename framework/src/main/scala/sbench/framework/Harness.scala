@@ -2,6 +2,7 @@ package sbench.framework
 
 import scala.util.Failure
 import scala.util.Try
+import scala.util.control.NonFatal
 
 import org.portablescala.reflect.Reflect
 import sbench.Bench
@@ -17,6 +18,7 @@ import sbt.testing.OptionalThrowable
 import sbt.testing.Selector
 import sbt.testing.Status
 import sbt.testing.SubclassFingerprint
+import sbt.testing.SuiteSelector
 import sbt.testing.TaskDef
 import sbt.testing.TestSelector
 
@@ -27,12 +29,14 @@ private[framework] final class SuiteFingerprint(module: Boolean) extends Subclas
   def requireNoArgConstructor(): Boolean = true
 }
 
-/** One measured benchmark, as a host is told of it. */
-private[framework] final class BenchEvent(task: TaskDef, name: String, outcome: Status, error: OptionalThrowable)
+/** One measured benchmark, or a suite that could not be loaded, as a host is
+  * told of it.
+  */
+private[framework] final class BenchEvent(task: TaskDef, of: Selector, outcome: Status, error: OptionalThrowable)
     extends Event {
   def fullyQualifiedName(): String = task.fullyQualifiedName()
   def fingerprint(): Fingerprint = task.fingerprint()
-  def selector(): Selector = new TestSelector(name)
+  def selector(): Selector = of
   def status(): Status = outcome
   def throwable(): OptionalThrowable = error
 
@@ -64,6 +68,12 @@ private[framework] final class Harness(
 
   private var found: Map[String, Suite] = Map.empty
 
+  /** Suites that failed to load, kept so that each is loaded only once: a
+    * second attempt meets what the first left behind, a class the JVM refuses
+    * to initialize again or a half-built object on Scala.js.
+    */
+  private var broken: Map[String, Throwable] = Map.empty
+
   private var spoken = false
 
   /** What workers reported measuring, which is nothing in a sole runner. */
@@ -73,12 +83,13 @@ private[framework] final class Harness(
     * all, laid out and summed up as the single run it is.
     */
   def plan(taskDefs: Array[TaskDef]): Unit = synchronized {
-    val loaded = taskDefs.toSeq.flatMap(task => load(task).map(suite => task.fullyQualifiedName() -> suite))
+    val loaded = taskDefs.toSeq.map(task => task.fullyQualifiedName() -> load(task))
 
-    found ++= loaded
+    found ++= loaded.collect { case (name, Right(suite)) => name -> suite }
+    broken ++= loaded.collect { case (name, Left(error)) => name -> error }
 
     for (options <- asked.toOption if runner.isEmpty)
-      runner = Some(new Runner(loaded.map(_._2), options, sink))
+      runner = Some(new Runner(loaded.collect { case (_, Right(suite)) => suite }, options, sink))
   }
 
   /** Measure one suite, reporting as it goes and telling the host of each
@@ -90,21 +101,43 @@ private[framework] final class Harness(
     asked match {
       case Left(text) => once(text)
       case Right(options) =>
+        val name = task.fullyQualifiedName()
+
         // A host may hand over a suite it never planned for, as one taken
         // apart and put back together to be sent elsewhere is.
-        found.get(task.fullyQualifiedName()).orElse(load(task)) match {
-          case None => once("sbench cannot load suite " + task.fullyQualifiedName())
-          case Some(suite) =>
-            val driver = runner.getOrElse(new Runner(Seq(suite), options, sink))
+        val suite = found
+          .get(name)
+          .map(Right(_))
+          .orElse(broken.get(name).map(Left(_)))
+          .getOrElse {
+            val loaded = load(task)
+            loaded.fold(error => broken += name -> error, suite => found += name -> suite)
+            loaded
+          }
 
-            if (runner.isEmpty) runner = Some(driver)
-
-            driver.measure(suite).foreach { case (name, result) =>
+        suite match {
+          // Which benchmarks a broken suite holds is unknown, so it is
+          // reported whatever the options asked to measure.
+          case Left(error) =>
+            driver(options, Nil).unloadable(name, error)
+            handler.handle(
+              new BenchEvent(task, new SuiteSelector, Status.Error, new OptionalThrowable(error))
+            )
+          case Right(suite) =>
+            driver(options, Seq(suite)).measure(suite).foreach { case (name, result) =>
               handler.handle(Harness.event(task, name, result))
             }
         }
     }
   }
+
+  /** The runner of this run, started on `suites` if none was planned. */
+  private def driver(options: Options, suites: Seq[Suite]): Runner =
+    runner.getOrElse {
+      val started = new Runner(suites, options, sink)
+      runner = Some(started)
+      started
+    }
 
   /** What the whole run amounted to, for a host to put last, or nothing at all
     * when it was never a run to begin with.
@@ -132,17 +165,26 @@ private[framework] final class Harness(
     gathered = gathered ++ Harness.decode(message)
   }
 
-  /** The suite a host named, however it happens to be declared. */
-  private def load(task: TaskDef): Option[Suite] = {
+  /** The suite a host named, however it happens to be declared, or why it could
+    * not be had.
+    */
+  private def load(task: TaskDef): Either[Throwable, Suite] = {
     val name = task.fullyQualifiedName()
 
-    Try(
+    try
       Reflect
         .lookupLoadableModuleClass(name + "$", loader)
         .map(_.loadModule())
         .orElse(Reflect.lookupInstantiatableClass(name, loader).map(_.newInstance()))
         .collect { case suite: Suite => suite }
-    ).toOption.flatten
+        .toRight(new IllegalArgumentException("not an sbench suite"))
+    catch {
+      // What a suite throws while it is built reaches here wrapped as a
+      // linkage error, which NonFatal would let through.
+      case error: ExceptionInInitializerError => Left(Harness.thrown(error))
+      case error: NoClassDefFoundError => Left(Harness.thrown(error))
+      case NonFatal(error) => Left(Harness.thrown(error))
+    }
   }
 
   /** Say something that holds for the whole run exactly once. */
@@ -155,25 +197,38 @@ private[framework] final class Harness(
 
 private[framework] object Harness {
 
-  /** A tally as a worker sends it, which is two counts and nothing else. */
-  private def encode(tally: Runner.Tally): String = s"${tally.total} ${tally.failed}"
+  /** A tally as a worker sends it, which is three counts and nothing else. */
+  private def encode(tally: Runner.Tally): String = s"${tally.total} ${tally.failed} ${tally.unloaded}"
 
   /** A tally as the runner that gathers it reads it back, where anything but
-    * the two counts it sent counts for nothing.
+    * the three counts it sent counts for nothing.
     */
   private def decode(message: String): Runner.Tally =
     message.split(' ') match {
-      case Array(total, failed) =>
-        Try(Runner.Tally(total.toInt, failed.toInt)).getOrElse(Runner.Tally.none)
+      case Array(total, failed, unloaded) =>
+        Try(Runner.Tally(total.toInt, failed.toInt, unloaded.toInt)).getOrElse(Runner.Tally.none)
       case _ => Runner.Tally.none
     }
+
+  /** What a suite threw while it was built, out of whatever wraps it on the
+    * way: an initializer error, the class error a later attempt gets in its
+    * place, or a failed constructor call.
+    */
+  private def thrown(error: Throwable): Throwable = {
+    val wrapped = error match {
+      case _: ExceptionInInitializerError | _: NoClassDefFoundError => true
+      case _ => error.getClass.getName == "java.lang.reflect.InvocationTargetException"
+    }
+
+    if (wrapped && error.getCause != null) thrown(error.getCause) else error
+  }
 
   /** How a measured benchmark reads to a host. */
   private def event(task: TaskDef, name: String, result: Try[Bench.Result]): Event =
     result match {
       case Failure(error: Input.VerificationFailed) =>
-        new BenchEvent(task, name, Status.Failure, new OptionalThrowable(error))
-      case Failure(error) => new BenchEvent(task, name, Status.Error, new OptionalThrowable(error))
-      case _ => new BenchEvent(task, name, Status.Success, new OptionalThrowable)
+        new BenchEvent(task, new TestSelector(name), Status.Failure, new OptionalThrowable(error))
+      case Failure(error) => new BenchEvent(task, new TestSelector(name), Status.Error, new OptionalThrowable(error))
+      case _ => new BenchEvent(task, new TestSelector(name), Status.Success, new OptionalThrowable)
     }
 }

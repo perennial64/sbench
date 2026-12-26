@@ -33,6 +33,8 @@ final class Runner(
 
   private var warned = false
 
+  private var unloadedSuites = 0
+
   /** Measure one suite of the run, reporting each benchmark the options asked
     * for as it goes, where a suite they left out measures nothing.
     */
@@ -54,8 +56,19 @@ final class Runner(
     results
   }
 
-  /** How many benchmarks this runner measured, and how many of those failed. */
-  def tally: Runner.Tally = synchronized(Runner.Tally(measured.length, measured.count(_._2.isFailure)))
+  /** Report a suite a host could not load, by the name the host knows it by,
+    * which fails the run whatever the options asked to measure.
+    */
+  def unloadable(name: String, error: Throwable): Unit = synchronized {
+    unloadedSuites += 1
+    out(reporter.unloaded(name, error))
+  }
+
+  /** How many benchmarks this runner measured, how many of those failed, and
+    * how many suites it could not load.
+    */
+  def tally: Runner.Tally =
+    synchronized(Runner.Tally(measured.length, measured.count(_._2.isFailure), unloadedSuites))
 
   /** What the run amounts to so far, counting whatever a host gathered from
     * runners other than this one.
@@ -63,7 +76,7 @@ final class Runner(
   def summary(gathered: Runner.Tally = Runner.Tally.none): String = {
     val whole = tally ++ gathered
 
-    synchronized(reporter.summary(whole.total, whole.failed))
+    synchronized(reporter.summary(whole.total, whole.failed, whole.unloaded))
   }
 
   /** Say what makes the whole run suspect before its first measurement, and
@@ -88,8 +101,8 @@ object Runner {
   /** How much of a run was measured, as a host gathering several parts counts
     * it.
     */
-  final case class Tally(total: Int, failed: Int) {
-    def ++(other: Tally): Tally = Tally(total + other.total, failed + other.failed)
+  final case class Tally(total: Int, failed: Int, unloaded: Int = 0) {
+    def ++(other: Tally): Tally = Tally(total + other.total, failed + other.failed, unloaded + other.unloaded)
   }
 
   object Tally {

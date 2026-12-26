@@ -30,7 +30,7 @@ private[sbench] final class Reporter(
         fansi.Str(
           fansi.Bold.On(fansi.Str(Reporter.pad(name, width))),
           fansi.Str("  "),
-          fansi.Color.Red("failed: " + Option(error.getMessage).getOrElse(error.toString)),
+          fansi.Color.Red("failed: " + Reporter.message(error)),
         )
     }
     if (color) rendered.render else rendered.plainText
@@ -42,18 +42,31 @@ private[sbench] final class Reporter(
     if (color) rendered.render else rendered.plainText
   }
 
+  /** A suite that could not be loaded, in place of whatever it holds. */
+  def unloaded(name: String, error: Throwable): String = {
+    val rendered = fansi.Str(
+      fansi.Bold.On(fansi.Str(name)),
+      fansi.Str("  "),
+      fansi.Color.Red("cannot load: " + Reporter.message(error)),
+    )
+    if (color) rendered.render else rendered.plainText
+  }
+
   /** What a completed run amounted to. */
   def summary(measured: Seq[(String, Try[Bench.Result])]): String =
     summary(measured.length, measured.count(_._2.isFailure))
 
   /** What a run of this tally amounted to, for one gathered in several parts.
     */
-  def summary(total: Int, failed: Int): String = {
+  def summary(total: Int, failed: Int, unloaded: Int = 0): String = {
     val text =
       Reporter.count(total) + (if (total == 1) " benchmark" else " benchmarks") +
-        (if (failed > 0) ", " + Reporter.count(failed) + " failed" else "")
+        (if (failed > 0) ", " + Reporter.count(failed) + " failed" else "") +
+        (if (unloaded > 0)
+           ", " + Reporter.count(unloaded) + (if (unloaded == 1) " suite" else " suites") + " not loaded"
+         else "")
 
-    val rendered = if (failed > 0) fansi.Color.Red(text) else fansi.Str(text)
+    val rendered = if (failed > 0 || unloaded > 0) fansi.Color.Red(text) else fansi.Str(text)
     if (color) rendered.render else rendered.plainText
   }
 
@@ -166,6 +179,9 @@ private[sbench] object Reporter {
 
   /** Whether to colorize, honouring the `NO_COLOR` convention. */
   val colorByDefault: Boolean = Platform.env("NO_COLOR").isEmpty
+
+  /** What went wrong, in a word or as the error has it. */
+  private def message(error: Throwable): String = Option(error.getMessage).getOrElse(error.toString)
 
   private def pad(text: String, width: Int): String =
     if (text.length >= width) text else text + " " * (width - text.length)
