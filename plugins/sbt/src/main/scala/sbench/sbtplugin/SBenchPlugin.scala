@@ -46,9 +46,16 @@ object SBenchPlugin extends AutoPlugin {
       Bench / test / tags += Measuring -> 1,
       bench := Def.inputTaskDyn {
         val options = Def.spaceDelimited("<SBench option>").parsed
-        (Bench / testOnly).toTask((Seq("*", "--") ++ options).mkString(" ", " ", ""))
+        (Bench / testOnly).toTask((Seq("*", "--") ++ options.map(quoted)).mkString(" ", " ", ""))
       }.evaluated,
     )
+
+  /** An argument as `testOnly` reads it back, which splits on spaces unless an
+    * argument is quoted, as a benchmark name often has to be.
+    */
+  private def quoted(arg: String): String =
+    if (!arg.exists(char => char.isWhitespace || char == '"')) arg
+    else "\"" + arg.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
   private def grouping: Def.Initialize[Task[Seq[Tests.Group]]] = Def.task {
     val forked = (Bench / fork).value
