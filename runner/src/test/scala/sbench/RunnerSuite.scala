@@ -21,6 +21,23 @@ object Broken extends Suite {
   }
 }
 
+object Exploding {
+  val value: Int = throw new IllegalStateException("exploded while initializing")
+}
+
+/** Failures that `Try` would let through, as user code commonly causes. */
+object Fatal extends Suite {
+  private def depth(n: Int): Int = if (n == 0) 0 else 1 + depth(n - 1)
+
+  bench("overflows", warmup = 0.millis, samples = 2, batch = Bench.Batch.Fixed(1)) {
+    for (n <- Input.perTrial(Int.MaxValue)) yield depth(n)
+  }
+
+  bench("touches a broken object", warmup = 0.millis, samples = 2, batch = Bench.Batch.Fixed(1)) {
+    for (n <- Input.perTrial(1)) yield n + Exploding.value
+  }
+}
+
 class RunnerSuite extends munit.FunSuite {
 
   private val escape = 27.toChar.toString
@@ -92,6 +109,18 @@ class RunnerSuite extends munit.FunSuite {
 
     assertEquals(measured, Seq("Broken.throwing"))
     assert(written.head.contains("failed: boom"), written.head)
+  }
+
+  test("a stack overflow or a broken object is reported in place, not thrown") {
+    val written = ListBuffer.empty[String]
+    val runner = new Runner(Seq(Fatal), Options(color = Some(false), detailed = Some(false)), written += _)
+    val measured = runner.measure(Fatal)
+
+    assertEquals(measured.map(_._1), Seq("Fatal.overflows", "Fatal.touches a broken object"))
+    assert(measured.forall(_._2.isFailure), measured.toString)
+    // What the object threw, not the initializer error wrapping it
+    assertEquals(measured(1)._2.failed.get.getMessage, "exploded while initializing")
+    assertEquals(runner.summary(), "2 benchmarks, 2 failed")
   }
 
   test("colors are left out when asked") {

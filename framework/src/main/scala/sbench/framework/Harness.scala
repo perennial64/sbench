@@ -2,9 +2,9 @@ package sbench.framework
 
 import scala.util.Failure
 import scala.util.Try
-import scala.util.control.NonFatal
 
 import org.portablescala.reflect.Reflect
+import sbench.Attempt
 import sbench.Bench
 import sbench.Input
 import sbench.Options
@@ -56,7 +56,7 @@ private[framework] final class Harness(
     report: Option[String => Unit] = None,
 ) {
 
-  private val asked: Either[String, Options] = Options.parse(args)
+  private val asked: Either[Options.Refused, Options] = Options.parse(args)
 
   /** Whoever is listening to the run, which is nobody until one asks. */
   private var listening: Array[Logger] = Array.empty
@@ -99,7 +99,20 @@ private[framework] final class Harness(
     listening = loggers
 
     asked match {
-      case Left(text) => once(text)
+      case Left(Options.Help(text)) => once(text)
+      // Told once, and failed once, for a run that measures nothing at all
+      case Left(Options.Invalid(text)) =>
+        if (!spoken) {
+          once(text)
+          handler.handle(
+            new BenchEvent(
+              task,
+              new SuiteSelector,
+              Status.Error,
+              new OptionalThrowable(new IllegalArgumentException(text)),
+            )
+          )
+        }
       case Right(options) =>
         val name = task.fullyQualifiedName()
 
@@ -171,20 +184,13 @@ private[framework] final class Harness(
   private def load(task: TaskDef): Either[Throwable, Suite] = {
     val name = task.fullyQualifiedName()
 
-    try
+    Attempt(
       Reflect
         .lookupLoadableModuleClass(name + "$", loader)
         .map(_.loadModule())
         .orElse(Reflect.lookupInstantiatableClass(name, loader).map(_.newInstance()))
         .collect { case suite: Suite => suite }
-        .toRight(new IllegalArgumentException("not an sbench suite"))
-    catch {
-      // What a suite throws while it is built reaches here wrapped as a
-      // linkage error, which NonFatal would let through.
-      case error: ExceptionInInitializerError => Left(Harness.thrown(error))
-      case error: NoClassDefFoundError => Left(Harness.thrown(error))
-      case NonFatal(error) => Left(Harness.thrown(error))
-    }
+    ).toEither.flatMap(_.toRight(new IllegalArgumentException("not an sbench suite")))
   }
 
   /** Say something that holds for the whole run exactly once. */
@@ -209,19 +215,6 @@ private[framework] object Harness {
         Try(Runner.Tally(total.toInt, failed.toInt, unloaded.toInt)).getOrElse(Runner.Tally.none)
       case _ => Runner.Tally.none
     }
-
-  /** What a suite threw while it was built, out of whatever wraps it on the
-    * way: an initializer error, the class error a later attempt gets in its
-    * place, or a failed constructor call.
-    */
-  private def thrown(error: Throwable): Throwable = {
-    val wrapped = error match {
-      case _: ExceptionInInitializerError | _: NoClassDefFoundError => true
-      case _ => error.getClass.getName == "java.lang.reflect.InvocationTargetException"
-    }
-
-    if (wrapped && error.getCause != null) thrown(error.getCause) else error
-  }
 
   /** How a measured benchmark reads to a host. */
   private def event(task: TaskDef, name: String, result: Try[Bench.Result]): Event =

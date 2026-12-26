@@ -77,7 +77,7 @@ trait Suite {
 
     benches.toVector.iterator
       .filter(e => filter(e.name))
-      .map(e => (e.name, Try(e.run())))
+      .map(e => (e.name, Attempt(e.run())))
   }
 }
 

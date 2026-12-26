@@ -53,25 +53,35 @@ object Options {
 
   private val parser = ParserForClass[Args]
 
-  /** Try to parse [[Options]] from command line input.
-    *
-    * The text is either what `--help` asked for or what went wrong.
+  /** Why no [[Options]] came of command line input, with the text to show for
+    * it.
     */
-  def parse(args: Array[String]): Either[String, Options] =
+  sealed trait Refused { def text: String }
+
+  /** What `--help` asked for, which is not a failure. */
+  final case class Help(text: String) extends Refused
+
+  /** What was wrong with the input, which fails the run. */
+  final case class Invalid(text: String) extends Refused
+
+  /** Try to parse [[Options]] from command line input. */
+  def parse(args: Array[String]): Either[Refused, Options] =
     parser
       .constructEither(args.toIndexedSeq, autoPrintHelpAndExit = None)
+      .left
+      .map(Invalid(_))
       .flatMap(read)
 
-  private def read(args: Args): Either[String, Options] =
-    if (args.help.value) Left(parser.helpText(customName = "sbench"))
+  private def read(args: Args): Either[Refused, Options] =
+    if (args.help.value) Left(Help(parser.helpText(customName = "sbench")))
     else
       for {
         color <- either(args.color, args.noColor, "--color", "--no-color")
         detailed <- either(args.detailed, args.compact, "--detailed", "--compact")
       } yield Options(args.filter, color, detailed)
 
-  private def either(yes: Flag, no: Flag, yesName: String, noName: String): Either[String, Option[Boolean]] =
-    if (yes.value && no.value) Left(s"$yesName and $noName contradict each other")
+  private def either(yes: Flag, no: Flag, yesName: String, noName: String): Either[Refused, Option[Boolean]] =
+    if (yes.value && no.value) Left(Invalid(s"$yesName and $noName contradict each other"))
     else if (yes.value) Right(Some(true))
     else if (no.value) Right(Some(false))
     else Right(None)

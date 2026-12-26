@@ -56,15 +56,24 @@ class OptionsSuite extends munit.FunSuite {
   }
 
   test("opposed flags are refused") {
-    assertEquals(Options.parse(Array("--color", "--no-color")), Left("--color and --no-color contradict each other"))
+    assertEquals(
+      Options.parse(Array("--color", "--no-color")),
+      Left(Options.Invalid("--color and --no-color contradict each other")),
+    )
   }
 
-  test("an unknown flag is refused") {
-    assert(Options.parse(Array("--samples", "3")).isLeft)
+  test("an unknown flag is refused, as invalid rather than as help") {
+    Options.parse(Array("--compcat")) match {
+      case Left(Options.Invalid(text)) => assert(text.contains("--compcat"), text)
+      case other => fail(s"expected an invalid refusal, got $other")
+    }
   }
 
   test("help is asked for, not failed at") {
-    val help = Options.parse(Array("--help")).left.getOrElse("")
+    val help = Options.parse(Array("--help")) match {
+      case Left(Options.Help(text)) => text
+      case other => fail(s"expected help, got $other")
+    }
     println(help)
     assert(help.contains("sbench"), help)
     assert(help.contains("--no-color"), help)

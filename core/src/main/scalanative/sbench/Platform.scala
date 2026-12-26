@@ -1,5 +1,7 @@
 package sbench
 
+import java.util.concurrent.atomic.AtomicReference
+
 import scala.concurrent.duration.DurationInt
 import scala.concurrent.duration.FiniteDuration
 
@@ -19,22 +21,30 @@ private[sbench] object Platform {
   /** Hardware threads available. */
   val cores: Int = Runtime.getRuntime.availableProcessors()
 
-  /** Run `count` workers concurrently, returning once all have finished. */
+  /** Run `count` workers concurrently, returning once all have finished, and
+    * throwing what the first of them to fail threw.
+    */
   def runWorkers(count: Int)(worker: Int => Unit): Unit =
     if (!LinktimeInfo.isMultithreadingEnabled) {
       if (count == 1) worker(0)
       else throw new UnsupportedOperationException("this build runs a single thread")
     } else {
+      val failure = new AtomicReference[Throwable]()
       val threads = Array.tabulate(count) { index =>
         new Thread(
           new Runnable {
-            def run(): Unit = worker(index)
+            // Left to the thread, a failure would be printed and lost, and the
+            // caller would go on as if the worker had finished
+            def run(): Unit =
+              try worker(index)
+              catch { case error: Throwable => failure.compareAndSet(null, error); () }
           },
           "sbench-" + index,
         )
       }
       threads.foreach(_.start())
       threads.foreach(_.join())
+      Option(failure.get()).foreach(error => throw error)
     }
 
   /** Fill caches and train branch predictors. */

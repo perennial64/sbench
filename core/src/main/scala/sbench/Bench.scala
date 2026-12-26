@@ -31,12 +31,6 @@ object Bench {
     require(samples > 0, "samples must be positive")
     require(warmup.toNanos >= 0, "warmup must be non-negative")
     require(threads >= 1, "threads must be positive")
-    require(
-      threads == 1 || Platform.supportsThreads,
-      if (Platform.cores > 1)
-        "this build runs a single thread: enable multithreading in nativeConfig to use more"
-      else "this platform runs a single thread",
-    )
   }
 
   /** How many invocations are timed as one [[Sample]]. */
@@ -236,9 +230,19 @@ object Bench {
 
   /** Bench an input chain with specified options. */
   def bench[L <: Input.Lvl, A](chain: Input[L, A], opts: Options = Options()): Result = {
+    // Checked here rather than where the options are written, so that a suite
+    // shared across platforms only fails, where threads are missing, the
+    // benchmarks that need them
+    require(
+      opts.threads == 1 || Platform.supportsThreads,
+      if (Platform.cores > 1)
+        "this build runs a single thread: enable multithreading in nativeConfig to use more"
+      else "this platform runs a single thread",
+    )
+
     val sink = new Blackhole()
     val trial = Input.stageTrial(chain, sink)
-    try {
+    Input.using(trial) {
       val plan = prepare(trial, sink, opts)
       val samples =
         if (opts.threads == 1) sampleOn(trial, sink, plan, opts.warmup.toNanos, warmed = true)
@@ -252,14 +256,14 @@ object Bench {
         }
 
       Result(samples, opts.threads, opts.work)
-    } finally Input.release(trial)
+    }
   }
 
   /** Verify the chain, warm it up and size its samples, on the calling thread.
     */
   private def prepare(trial: Input.Staged, sink: Blackhole, opts: Options): Vector[Int] = {
     val thread = Input.stageThread(trial, sink)
-    try {
+    Input.using(thread) {
       // One untimed verification invocation up front
       Input.verifyOnce(thread, sink)
 
@@ -282,7 +286,7 @@ object Bench {
           // warm one can be an order of magnitude apart from it.
           samplePlan(opts, perOpEstimate(thread, sink))
       }
-    } finally Input.release(thread)
+    }
   }
 
   /** Take every sample of `plan` on this thread, warming up first unless the
@@ -296,7 +300,7 @@ object Bench {
       warmed: Boolean,
   ): Vector[Sample] = {
     val thread = Input.stageThread(trial, sink)
-    try {
+    Input.using(thread) {
       // Warm with the count the samples use, so a worker neither calibrates
       // nor warms on a batch size it will never run.
       if (!warmed) warmUp(thread, sink, plan.head, warmupNs)
@@ -309,7 +313,7 @@ object Bench {
         i += 1
       }
       samples.result()
-    } finally Input.release(thread)
+    }
   }
 
   /** How many invocations each sample should run. */
@@ -367,7 +371,7 @@ object Bench {
   /** Time `count` invocations, returning elapsed nanos for all of them. */
   private def timeBatch(trial: Input.Staged, sink: Blackhole, count: Int): Long = {
     val batch = Input.stageBatch(trial, sink)
-    try
+    Input.using(batch) {
       Input.runner(batch) match {
         case Input.Runner.Direct(state, body) =>
           val start = System.nanoTime()
@@ -387,7 +391,7 @@ object Bench {
           }
           System.nanoTime() - start
       }
-    finally Input.release(batch)
+    }
   }
 
   private def sized(targetNs: Double, perOpNs: Double): Int = clamp(targetNs / perOpNs)

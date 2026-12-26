@@ -15,15 +15,14 @@ import sbt.testing.TaskDef
 import sbt.testing.TestSelector
 
 class LoadingSuite extends munit.FunSuite {
+  import LoadingSuite.Seen
 
-  /** What a host sees of a run of `suites`, measuring only `FineObject`. */
-  private final case class Seen(logged: Seq[String], events: Seq[Event], summary: String)
+  private def run(suites: String*): Seen = runWith(Array("--compact", "--no-color", "-f", "FineObject.*"), suites: _*)
 
-  private def run(suites: String*): Seen = {
+  private def runWith(args: Array[String], suites: String*): Seen = {
     val framework = new Framework
     val fingerprints = framework.fingerprints()
-    val runner =
-      framework.runner(Array("--compact", "--no-color", "-f", "FineObject.*"), Array.empty, TestLoader())
+    val runner = framework.runner(args, Array.empty, TestLoader())
     val tasks = suites.map(name =>
       new TaskDef(
         name,
@@ -50,7 +49,7 @@ class LoadingSuite extends munit.FunSuite {
     val done = runner.done()
     val shown = logged.filterNot(_.startsWith("warning: ")).toList
 
-    Seen(shown, events.toList, if (done.nonEmpty) done else shown.last)
+    Seen(shown, events.toList, if (done.nonEmpty) done else shown.lastOption.getOrElse(""))
   }
 
   private def failure(seen: Seen, suite: String): Event = {
@@ -88,12 +87,32 @@ class LoadingSuite extends munit.FunSuite {
     assertEquals(seen.summary, "0 benchmarks, 1 suite not loaded")
   }
 
+  test("a misspelled option fails the run once, saying why") {
+    val seen = runWith(Array("--compcat"), "sbench.framework.FineObject", "sbench.framework.FineObject")
+
+    assertEquals(seen.events.map(_.status()), List(Status.Error))
+    assert(seen.logged.exists(_.contains("--compcat")), seen.logged)
+  }
+
+  test("help is shown, and is no failure") {
+    val seen = runWith(Array("--help"), "sbench.framework.FineObject")
+
+    assertEquals(seen.events, Nil)
+    assert(seen.logged.exists(_.contains("--no-color")), seen.logged)
+  }
+
   test("a name that is no suite is reported as such") {
     val seen = run("sbench.framework.NotASuiteObject")
     val event = failure(seen, "sbench.framework.NotASuiteObject")
 
     assertEquals(event.throwable().get().getMessage, "not an sbench suite")
   }
+}
+
+object LoadingSuite {
+
+  /** What a host sees of a run. */
+  private final case class Seen(logged: Seq[String], events: Seq[Event], summary: String)
 }
 
 object FineObject extends Suite {

@@ -177,9 +177,9 @@ object Input {
         value
     }
 
-    try {
+    guarded(runAll(releases)) {
       val _ = eval(staged.node)
-    } finally releases.foreach(_())
+    }
   }
 
   /** Reduce a staged chain to one invocation's worth of work. */
@@ -188,8 +188,49 @@ object Input {
     case other => Runner.Thunk(compile(other))
   }
 
-  /** Release what a stage built, in the order it was reported. */
-  private[sbench] def release(staged: Staged): Unit = staged.releases.foreach(_())
+  /** Release what a stage built, in the order it was reported, every one of
+    * them even when some fail.
+    */
+  private[sbench] def release(staged: Staged): Unit = runAll(staged.releases)
+
+  /** Run `body` on what a stage built, then release it, where a release that
+    * fails as well does not hide why the body failed.
+    */
+  private[sbench] def using[A](staged: Staged)(body: => A): A = guarded(release(staged))(body)
+
+  /** Run `body`, then `cleanup`, keeping the failure of `body` over that of
+    * `cleanup` when both fail.
+    */
+  private def guarded[A](cleanup: => Unit)(body: => A): A = {
+    val result =
+      try body
+      catch {
+        case error: Throwable =>
+          unwind(error)(cleanup)
+          throw error
+      }
+    cleanup
+    result
+  }
+
+  /** Run `cleanup` on the way out of `error`, keeping whatever it throws as
+    * suppressed by it.
+    */
+  private def unwind(error: Throwable)(cleanup: => Unit): Unit =
+    try cleanup
+    catch { case also: Throwable => if (also ne error) error.addSuppressed(also) }
+
+  /** Run every release, throwing the first failure with the rest suppressed. */
+  private def runAll(releases: List[() => Unit]): Unit = {
+    var failure: Throwable = null
+    releases.foreach { release =>
+      try release()
+      catch {
+        case error: Throwable => if (failure == null) failure = error else failure.addSuppressed(error)
+      }
+    }
+    if (failure != null) throw failure
+  }
 
   private final val trialStage = 0
   private final val threadStage = 1
@@ -222,7 +263,14 @@ object Input {
       val staged = advance(src, stage, sink)
       staged.node match {
         case Pure(value) =>
-          val rest = advance(f(value), stage, sink)
+          // What this stage built so far is released if the rest fails to build
+          val rest =
+            try advance(f(value), stage, sink)
+            catch {
+              case error: Throwable =>
+                unwind(error)(runAll(staged.releases))
+                throw error
+            }
           // Whatever was built last is released first
           new Staged(rest.node, rest.releases ::: staged.releases)
         case suspended => new Staged(Bind(suspended, f), staged.releases)
@@ -236,7 +284,11 @@ object Input {
       val staged = advance(src, stage, sink)
       staged.node match {
         case Pure(value) =>
-          if (!check(value)) throw new VerificationFailed(label)
+          if (!check(value)) {
+            val failed = new VerificationFailed(label)
+            unwind(failed)(runAll(staged.releases))
+            throw failed
+          }
           staged
         case suspended => new Staged(Verified(suspended, check, label), staged.releases)
       }

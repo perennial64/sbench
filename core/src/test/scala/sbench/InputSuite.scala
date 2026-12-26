@@ -112,6 +112,50 @@ class InputSuite extends munit.FunSuite {
     assertEquals(log.toList, List("b", "a"))
   }
 
+  test("inputs built before one that fails to build are released") {
+    val log = ListBuffer.empty[String]
+    intercept[RuntimeException] {
+      Input.stageTrial(
+        for {
+          _ <- Input.perTrial("a", (_: String) => log += "a")
+          _ <- Input.perTrial("b", (_: String) => log += "b")
+          _ <- Input.perTrial(boom())
+        } yield (),
+        new Blackhole(),
+      )
+    }
+    assertEquals(log.toList, List("b", "a"))
+  }
+
+  test("inputs a failing check rejects are released") {
+    val log = ListBuffer.empty[String]
+    intercept[Input.VerificationFailed] {
+      Input.stageTrial(
+        Input.perTrial("a", (_: String) => log += "a").verify("never")(_ => false).map(identity),
+        new Blackhole(),
+      )
+    }
+    assertEquals(log.toList, List("a"))
+  }
+
+  test("every release runs, and the first failure is thrown with the rest kept") {
+    val log = ListBuffer.empty[String]
+    val failure = intercept[IllegalStateException] {
+      val staged = Input.stageTrial(
+        for {
+          _ <- Input.perTrial("a", (_: String) => log += "a")
+          _ <- Input.perTrial("b", (_: String) => throw new IllegalStateException("b failed"))
+          _ <- Input.perTrial("c", (_: String) => throw new IllegalStateException("c failed"))
+        } yield (),
+        new Blackhole(),
+      )
+      Input.release(staged)
+    }
+    assertEquals(log.toList, List("a"))
+    assertEquals(failure.getMessage, "c failed")
+    assertEquals(failure.getSuppressed.toList.map(_.getMessage), List("b failed"))
+  }
+
   test("each thread gets its own blackhole, the same one throughout") {
     val seen = ListBuffer.empty[Int]
     drive(

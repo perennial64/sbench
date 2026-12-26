@@ -1,5 +1,6 @@
 package sbench
 
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import scala.concurrent.duration.DurationInt
 
@@ -65,11 +66,53 @@ class BenchSuite extends munit.FunSuite {
     intercept[IllegalArgumentException](Bench.Work.Bytes(0))
   }
 
-  test("threads beyond the core count are allowed, unsupported ones are not") {
-    if (Platform.supportsThreads) {
-      val many = Bench.Options(threads = Platform.cores * 2)
-      assertEquals(many.threads, Platform.cores * 2)
-    } else
-      intercept[IllegalArgumentException](Bench.Options(threads = 2))
+  test("threads beyond the core count are allowed, unsupported ones refused when run") {
+    val many = Bench.Options(threads = Platform.cores * 2)
+    assertEquals(many.threads, Platform.cores * 2)
+
+    // Written anywhere, so that a suite shared across platforms still loads
+    if (!Platform.supportsThreads) {
+      val (_, chain) = counted
+      intercept[IllegalArgumentException](Bench.bench(chain, quick.copy(threads = 2)))
+    }
+  }
+
+  test("a worker's failure is what the bench throws") {
+    assume(Platform.supportsThreads, "this platform runs a single thread")
+    val failure = intercept[IllegalStateException] {
+      Bench.bench(
+        for (seed <- Input.perTrial(1)) yield {
+          if (Thread.currentThread().getName.startsWith("sbench-")) throw new IllegalStateException("on a worker")
+          seed + 1
+        },
+        quick.copy(threads = 2),
+      )
+    }
+    assertEquals(failure.getMessage, "on a worker")
+  }
+
+  test("a failing release does not hide why the body failed") {
+    val calls = new AtomicInteger(0)
+    val bodyFailed = new AtomicBoolean(false)
+    val failure = intercept[IllegalStateException] {
+      Bench.bench(
+        for {
+          seed <- Input.perBatch(
+            1,
+            (_: Int) => if (bodyFailed.get) throw new IllegalArgumentException("release failed"),
+          )
+        } yield {
+          // Past verification, so that the failure is a measured batch's
+          if (calls.incrementAndGet() > 1) {
+            bodyFailed.set(true)
+            throw new IllegalStateException("body failed")
+          }
+          seed
+        },
+        quick,
+      )
+    }
+    assertEquals(failure.getMessage, "body failed")
+    assertEquals(failure.getSuppressed.toList.map(_.getMessage), List("release failed"))
   }
 }
