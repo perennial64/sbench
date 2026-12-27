@@ -49,4 +49,28 @@ private[sbench] object Platform {
     * on the JVM, whose JIT compiles the same bytecode however it was built.
     */
   val buildWarning: Option[String] = None
+
+  /** What runs the code, for results to be told apart by: the JVM and the
+    * options it was started with.
+    */
+  def runtime: Seq[(String, String)] = {
+    val args = java.lang.management.ManagementFactory.getRuntimeMXBean.getInputArguments
+    Seq("vm" -> "java.vm.name", "vmVersion" -> "java.vm.version", "vendor" -> "java.vm.vendor")
+      .flatMap { case (key, property) => Option(System.getProperty(property)).map(key -> _) } :+
+      ("jvmArgs" -> (0 until args.size).map(args.get).mkString(" "))
+  }
+
+  /** Operating system the platform reports, if it does. */
+  def os: Option[String] = Option(System.getProperty("os.name"))
+
+  /** Processor architecture the platform reports, if it does. */
+  def arch: Option[String] = Option(System.getProperty("os.arch"))
+
+  /** Write `text` to the file at `path`, creating the directories it needs. */
+  def writeFile(path: String, text: String): Unit = {
+    val file = java.nio.file.Paths.get(path).toAbsolutePath
+    Option(file.getParent).foreach(java.nio.file.Files.createDirectories(_))
+    java.nio.file.Files.write(file, text.getBytes(java.nio.charset.StandardCharsets.UTF_8))
+    ()
+  }
 }

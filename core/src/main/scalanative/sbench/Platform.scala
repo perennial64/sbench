@@ -56,4 +56,25 @@ private[sbench] object Platform {
   val buildWarning: Option[String] =
     if (LinktimeInfo.releaseMode) None
     else Some("built in debug mode, so results do not reflect production code: build in a release mode")
+
+  /** What runs the code, for results to be told apart by: how it was built. */
+  def runtime: Seq[(String, String)] = Seq(
+    "gc" -> LinktimeInfo.garbageCollector,
+    "release" -> LinktimeInfo.releaseMode.toString,
+    "multithreading" -> LinktimeInfo.isMultithreadingEnabled.toString,
+  )
+
+  /** Operating system the platform reports, if it does. */
+  def os: Option[String] = Option(System.getProperty("os.name"))
+
+  /** Processor architecture the platform reports, if it does. */
+  def arch: Option[String] = Option(System.getProperty("os.arch"))
+
+  /** Write `text` to the file at `path`, creating the directories it needs. */
+  def writeFile(path: String, text: String): Unit = {
+    val file = java.nio.file.Paths.get(path).toAbsolutePath
+    Option(file.getParent).foreach(java.nio.file.Files.createDirectories(_))
+    java.nio.file.Files.write(file, text.getBytes(java.nio.charset.StandardCharsets.UTF_8))
+    ()
+  }
 }

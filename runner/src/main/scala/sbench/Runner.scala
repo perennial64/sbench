@@ -1,6 +1,8 @@
 package sbench
 
 import scala.collection.mutable.ListBuffer
+import scala.util.Failure
+import scala.util.Success
 import scala.util.Try
 
 /** Driver of a benchmark run.
@@ -29,11 +31,14 @@ final class Runner(
   private lazy val reporter =
     new Reporter(selected, color, options.detailed.getOrElse(selected.length <= Reporter.detailThreshold))
 
-  private val measured = ListBuffer.empty[(String, Try[Bench.Result])]
+  /** When the run started, which is when its runner was made. */
+  private val startedAtMs = System.currentTimeMillis()
+
+  private val recorded = ListBuffer.empty[Results.Benchmark]
+
+  private val unloadedSuites = ListBuffer.empty[Results.Unloaded]
 
   private var warned = false
-
-  private var unloadedSuites = 0
 
   /** Measure one suite of the run, reporting each benchmark the options asked
     * for as it goes, where a suite they left out measures nothing.
@@ -48,11 +53,11 @@ final class Runner(
       .map { case (name, result) =>
         val entry = (Runner.key(suite, name), result)
         out(reporter.line(entry))
+        recorded += Results.benchmark(entry._1, Runner.className(suite), suite.optionsOf(name), result)
         entry
       }
       .toVector
 
-    measured ++= results
     results
   }
 
@@ -60,23 +65,44 @@ final class Runner(
     * which fails the run whatever the options asked to measure.
     */
   def unloadable(name: String, error: Throwable): Unit = synchronized {
-    unloadedSuites += 1
+    unloadedSuites += Results.unloaded(name, error)
     out(reporter.unloaded(name, error))
   }
+
+  /** Everything this runner recorded, for a host to gather into a run measured
+    * in several parts.
+    */
+  def part: Results.Part = synchronized(Results.Part(recorded.toVector, unloadedSuites.toVector))
 
   /** How many benchmarks this runner measured, how many of those failed, and
     * how many suites it could not load.
     */
-  def tally: Runner.Tally =
-    synchronized(Runner.Tally(measured.length, measured.count(_._2.isFailure), unloadedSuites))
+  def tally: Runner.Tally = part.tally
 
   /** What the run amounts to so far, counting whatever a host gathered from
     * runners other than this one.
     */
-  def summary(gathered: Runner.Tally = Runner.Tally.none): String = {
-    val whole = tally ++ gathered
+  def summary(gathered: Results.Part = Results.Part.none): String = {
+    val whole = (part ++ gathered).tally
 
     synchronized(reporter.summary(whole.total, whole.failed, whole.unloaded))
+  }
+
+  /** End the run: save its results where the options asked, and say what it
+    * amounted to, counting whatever a host gathered from runners other than
+    * this one.
+    */
+  def conclude(gathered: Results.Part = Results.Part.none): String = {
+    val saved = options.json.map { path =>
+      val run = Results.run(startedAtMs, options.filter, part ++ gathered)
+
+      Attempt(Platform.writeFile(path, Results.write(run))) match {
+        case Success(_) => synchronized(reporter.note("results written to " + path))
+        case Failure(error) => synchronized(reporter.error("cannot write results to " + path + ": " + error))
+      }
+    }
+
+    (saved.toSeq :+ summary(gathered)).mkString("\n")
   }
 
   /** Say what makes the whole run suspect before its first measurement, and
@@ -101,16 +127,11 @@ object Runner {
   /** How much of a run was measured, as a host gathering several parts counts
     * it.
     */
-  final case class Tally(total: Int, failed: Int, unloaded: Int = 0) {
-    def ++(other: Tally): Tally = Tally(total + other.total, failed + other.failed, unloaded + other.unloaded)
-  }
-
-  object Tally {
-
-    /** Nothing measured, which is what a host that gathered nothing adds. */
-    val none: Tally = Tally(0, 0)
-  }
+  final case class Tally(total: Int, failed: Int, unloaded: Int)
 
   /** How a benchmark is named, both to a filter and in a report. */
   private def key(suite: Suite, name: String): String = suite.label + "." + name
+
+  /** The class a suite is declared as, as a host names it. */
+  private def className(suite: Suite): String = suite.getClass.getName.stripSuffix("$")
 }

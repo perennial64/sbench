@@ -8,7 +8,7 @@ import org.portablescala.reflect.annotation.EnableReflectiveInstantiation
 @EnableReflectiveInstantiation
 trait Suite {
 
-  private final class Entry[L <: Input.Lvl, A](val name: String, chain: Input[L, A], opts: Bench.Options) {
+  private final class Entry[L <: Input.Lvl, A](val name: String, chain: Input[L, A], val opts: Bench.Options) {
     def run(): Bench.Result = Bench.bench(chain, opts)
   }
 
@@ -65,6 +65,10 @@ trait Suite {
 
   /** Names of every registered benchmark, in registration order. */
   private[sbench] final def names: Vector[String] = benches.toVector.map(_.name)
+
+  /** What a benchmark of this suite is configured with. */
+  private[sbench] final def optionsOf(name: String): Bench.Options =
+    benches.find(_.name == name).map(_.opts).getOrElse(Bench.Options())
 
   /** Freeze bench registration for this suite and construct lazy iterator over
     * benchmark results.

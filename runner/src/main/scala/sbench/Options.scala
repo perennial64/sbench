@@ -13,11 +13,14 @@ import mainargs.arg
   *   Explicit reporter colors override, defaulting to the `NO_COLOR` variable
   * @param detailed
   *   Explicit override of whether to spell a result over several lines
+  * @param json
+  *   File to also write every result to, as JSON, once the run is over
   */
 final case class Options(
     filter: Seq[String] = Nil,
     color: Option[Boolean] = None,
     detailed: Option[Boolean] = None,
+    json: Option[String] = None,
 ) {
 
   /** Whether a benchmark, named as `SuiteLabel.benchName`, was asked for.
@@ -47,6 +50,8 @@ object Options {
       detailed: Flag = Flag(),
       @arg(doc = "Keep every result to one line")
       compact: Flag = Flag(),
+      @arg(doc = "Also write every result to this file, as JSON")
+      json: Option[String] = None,
       @arg(doc = "Print this help")
       help: Flag = Flag(),
   )
@@ -78,7 +83,7 @@ object Options {
       for {
         color <- either(args.color, args.noColor, "--color", "--no-color")
         detailed <- either(args.detailed, args.compact, "--detailed", "--compact")
-      } yield Options(args.filter, color, detailed)
+      } yield Options(args.filter, color, detailed, args.json)
 
   private def either(yes: Flag, no: Flag, yesName: String, noName: String): Either[Refused, Option[Boolean]] =
     if (yes.value && no.value) Left(Invalid(s"$yesName and $noName contradict each other"))

@@ -62,13 +62,17 @@ lazy val core = projectMatrix
 lazy val runner = projectMatrix
   .in(file("runner"))
   .dependsOn(core)
+  .enablePlugins(BuildInfoPlugin)
   .settings(commonSettings)
+  // The version results files are written by
+  .settings(buildInfo("sbench"))
   .settings(
     name := "sbench-runner",
     description := "sbench suites, options and reporting",
     libraryDependencies ++= Seq(
       "com.lihaoyi" %%% "fansi" % "0.5.1",
       "com.lihaoyi" %%% "mainargs" % "0.7.8",
+      "com.lihaoyi" %%% "upickle" % "4.4.3",
       ("org.portable-scala" %%% "portable-scala-reflect" % "1.1.3")
         .cross(CrossVersion.for3Use2_13),
     ),

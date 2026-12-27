@@ -42,6 +42,18 @@ private[sbench] final class Reporter(
     if (color) rendered.render else rendered.plainText
   }
 
+  /** Something worth knowing that is no result of its own. */
+  def note(text: String): String = {
+    val rendered = fansi.Color.DarkGray(text)
+    if (color) rendered.render else rendered.plainText
+  }
+
+  /** Something that went wrong apart from any one benchmark. */
+  def error(text: String): String = {
+    val rendered = fansi.Color.Red(text)
+    if (color) rendered.render else rendered.plainText
+  }
+
   /** A suite that could not be loaded, in place of whatever it holds. */
   def unloaded(name: String, error: Throwable): String = {
     val rendered = fansi.Str(
@@ -166,13 +178,21 @@ private[sbench] final class Reporter(
   /** Whether the numbers never settled, which is the one judgement a report can
     * make without a baseline to compare against.
     */
-  private def unsettled(result: Bench.Result): Boolean =
-    result.relStdDevPct >= 10.0 ||
-      result.outliers.total * 10 > result.sampleCount ||
-      result.rSquared.exists(_ < 0.99)
+  private def unsettled(result: Bench.Result): Boolean = Reporter.unsettledBy(result).nonEmpty
 }
 
 private[sbench] object Reporter {
+
+  /** Why a result should not be taken at face value, which turns its line
+    * yellow: samples spread by a tenth or more, more than one in ten of them
+    * outliers, or a fitted line that explains them poorly.
+    */
+  def unsettledBy(result: Bench.Result): List[String] =
+    List(
+      "relStdDev" -> (result.relStdDevPct >= 10.0),
+      "outliers" -> (result.outliers.total * 10 > result.sampleCount),
+      "fit" -> result.rSquared.exists(_ < 0.99),
+    ).collect { case (reason, true) => reason }
 
   /** Beyond this many benchmarks a reporter defaults to one line each. */
   val detailThreshold: Int = 20

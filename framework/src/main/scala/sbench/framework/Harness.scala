@@ -8,6 +8,7 @@ import sbench.Attempt
 import sbench.Bench
 import sbench.Input
 import sbench.Options
+import sbench.Results
 import sbench.Runner
 import sbench.Suite
 import sbt.testing.Event
@@ -77,7 +78,7 @@ private[framework] final class Harness(
   private var spoken = false
 
   /** What workers reported measuring, which is nothing in a sole runner. */
-  private var gathered: Runner.Tally = Runner.Tally.none
+  private var gathered: Results.Part = Results.Part.none
 
   /** Take on every suite a host has found, so that one runner measures them
     * all, laid out and summed up as the single run it is.
@@ -153,14 +154,15 @@ private[framework] final class Harness(
     }
 
   /** What the whole run amounted to, for a host to put last, or nothing at all
-    * when it was never a run to begin with.
+    * when it was never a run to begin with. The runner summing a run up also
+    * saves its results here, if asked to.
     */
   def summary(): String = synchronized {
     report match {
       case Some(send) =>
-        runner.foreach(driver => send(Harness.encode(driver.tally)))
+        runner.foreach(driver => send(Results.encode(driver.part)))
         ""
-      case None => runner.fold("")(_.summary(gathered))
+      case None => runner.fold("")(_.conclude(gathered))
     }
   }
 
@@ -175,7 +177,7 @@ private[framework] final class Harness(
 
   /** Take on what a worker reported measuring. */
   def gather(message: String): Unit = synchronized {
-    gathered = gathered ++ Harness.decode(message)
+    gathered = gathered ++ Results.decode(message)
   }
 
   /** The suite a host named, however it happens to be declared, or why it could
@@ -202,19 +204,6 @@ private[framework] final class Harness(
 }
 
 private[framework] object Harness {
-
-  /** A tally as a worker sends it, which is three counts and nothing else. */
-  private def encode(tally: Runner.Tally): String = s"${tally.total} ${tally.failed} ${tally.unloaded}"
-
-  /** A tally as the runner that gathers it reads it back, where anything but
-    * the three counts it sent counts for nothing.
-    */
-  private def decode(message: String): Runner.Tally =
-    message.split(' ') match {
-      case Array(total, failed, unloaded) =>
-        Try(Runner.Tally(total.toInt, failed.toInt, unloaded.toInt)).getOrElse(Runner.Tally.none)
-      case _ => Runner.Tally.none
-    }
 
   /** How a measured benchmark reads to a host. */
   private def event(task: TaskDef, name: String, result: Try[Bench.Result]): Event =

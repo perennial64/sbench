@@ -1,6 +1,7 @@
 package sbench.mill
 
 import _root_.mill.*
+import _root_.mill.api.BuildCtx
 import _root_.mill.api.JsonFormatters.given
 import _root_.mill.javalib.Dep
 import _root_.mill.javalib.DepSyntax
@@ -23,15 +24,18 @@ trait SBenchTests extends TestModule with JavaModule {
   // Exclusive commands run once everything else is done and with nothing else
   // alongside, so benchmarks of several modules take turns and never measure
   // a compilation, or each other.
-  override def testForked(args: String*): Task.Command[(msg: String, results: Seq[TestResult])] =
+  override def testForked(args: String*): Task.Command[(msg: String, results: Seq[TestResult])] = {
+    val resolved = SBenchTests.absolute(args, BuildCtx.workspaceRoot)
+
     Task.Command(exclusive = true) {
-      testTask(Task.Anon(testArgsDefault() ++ args), Task.Anon(Seq.empty[String]))()
+      testTask(Task.Anon(testArgsDefault() ++ resolved), Task.Anon(Seq.empty[String]))()
     }
+  }
 
   override def testOnly(args: String*): Task.Command[(msg: String, results: Seq[TestResult])] = {
     val (selectors, options) = args.indexOf("--") match {
       case -1 => (args, Seq.empty)
-      case at => (args.take(at), args.drop(at + 1))
+      case at => (args.take(at), SBenchTests.absolute(args.drop(at + 1), BuildCtx.workspaceRoot))
     }
 
     Task.Command(exclusive = true) {
@@ -41,6 +45,19 @@ trait SBenchTests extends TestModule with JavaModule {
 
   override def mvnDeps: T[Seq[Dep]] = Task {
     super.mvnDeps() :+ mvn"${BuildInfo.organization}::sbench-framework::${BuildInfo.version}"
+  }
+}
+
+object SBenchTests {
+
+  /** Arguments with the file `--json` names made absolute against the
+    * workspace, where the command was typed: tests run in a sandbox of their
+    * own.
+    */
+  private[mill] def absolute(args: Seq[String], root: os.Path): Seq[String] = args match {
+    case Seq("--json", path, rest*) => Seq("--json", os.Path(path, root).toString) ++ absolute(rest, root)
+    case Seq(arg, rest*) => arg +: absolute(rest, root)
+    case _ => Nil
   }
 }
 

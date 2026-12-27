@@ -46,9 +46,23 @@ object SBenchPlugin extends AutoPlugin {
       Bench / test / tags += Measuring -> 1,
       bench := Def.inputTaskDyn {
         val options = Def.spaceDelimited("<SBench option>").parsed
-        (Bench / testOnly).toTask((Seq("*", "--") ++ options.map(quoted)).mkString(" ", " ", ""))
+        val root = (ThisBuild / baseDirectory).value
+        (Bench / testOnly).toTask((Seq("*", "--") ++ absolute(options, root).map(quoted)).mkString(" ", " ", ""))
       }.evaluated,
     )
+
+  /** Arguments with the file `--json` names made absolute against the build's
+    * root, where the command was typed: a benchmark process starts somewhere
+    * else on every platform.
+    */
+  private def absolute(args: Seq[String], root: File): Seq[String] = args match {
+    case Seq("--json", path, rest @ _*) => Seq("--json", resolve(path, root)) ++ absolute(rest, root)
+    case Seq(arg, rest @ _*) => arg +: absolute(rest, root)
+    case _ => Nil
+  }
+
+  private def resolve(path: String, root: File): String =
+    if (new File(path).isAbsolute) path else new File(root, path).getAbsolutePath
 
   /** An argument as `testOnly` reads it back, which splits on spaces unless an
     * argument is quoted, as a benchmark name often has to be.

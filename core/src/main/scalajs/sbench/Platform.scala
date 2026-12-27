@@ -39,4 +39,42 @@ private[sbench] object Platform {
   val buildWarning: Option[String] =
     if (scala.scalajs.LinkingInfo.productionMode) None
     else Some("linked without full optimization, so results do not reflect production code: link with fullLinkJS")
+
+  private def process: Option[js.Dynamic] =
+    if (js.typeOf(js.Dynamic.global.process) == "undefined") None else Some(js.Dynamic.global.process)
+
+  private def processField(name: String): Option[String] =
+    process.map(_.selectDynamic(name)).filter(js.typeOf(_) == "string").map(_.asInstanceOf[String])
+
+  /** What runs the code, for results to be told apart by: the Node.js version,
+    * if it is Node.js, and how the code was linked.
+    */
+  def runtime: Seq[(String, String)] =
+    processField("version").map("node" -> _).toSeq :+
+      ("optimized" -> scala.scalajs.LinkingInfo.productionMode.toString)
+
+  /** Operating system Node.js reports, if it is Node.js. */
+  def os: Option[String] = processField("platform")
+
+  /** Processor architecture Node.js reports, if it is Node.js. */
+  def arch: Option[String] = processField("arch")
+
+  /** Write `text` to the file at `path`, creating the directories it needs,
+    * which takes Node.js: a browser has no files to write.
+    */
+  def writeFile(path: String, text: String): Unit = {
+    val fs = builtin("fs")
+    val resolved = builtin("path").resolve(path)
+    fs.mkdirSync(builtin("path").dirname(resolved), js.Dynamic.literal(recursive = true))
+    fs.writeFileSync(resolved, text, "utf8")
+    ()
+  }
+
+  /** A module Node.js ships, from an ES module as well as from CommonJS. */
+  private def builtin(name: String): js.Dynamic = {
+    val node = process.getOrElse(throw new UnsupportedOperationException("writing a file needs Node.js"))
+    if (js.typeOf(node.getBuiltinModule) == "function") node.getBuiltinModule(name)
+    else if (js.typeOf(js.Dynamic.global.require) == "function") js.Dynamic.global.require(name)
+    else throw new UnsupportedOperationException("writing a file from an ES module needs Node.js 20.16 or later")
+  }
 }

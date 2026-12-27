@@ -62,6 +62,10 @@ class OptionsSuite extends munit.FunSuite {
     )
   }
 
+  test("a results file is named by --json") {
+    assertEquals(Options.parse(Array("--json", "out/results.json")), Right(Options(json = Some("out/results.json"))))
+  }
+
   test("an unknown flag is refused, as invalid rather than as help") {
     Options.parse(Array("--compcat")) match {
       case Left(Options.Invalid(text)) => assert(text.contains("--compcat"), text)
