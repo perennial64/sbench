@@ -66,6 +66,19 @@ class OptionsSuite extends munit.FunSuite {
     assertEquals(Options.parse(Array("--json", "out/results.json")), Right(Options(json = Some("out/results.json"))))
   }
 
+  test("a cache is named by --cache, turned off by --no-cache, and the later of two wins") {
+    assertEquals(Options.parse(Array("--cache", "a")).map(_.cache), Right(Some("a")))
+    assertEquals(Options.parse(Array("--cache", "a", "--cache", "b")).map(_.cache), Right(Some("b")))
+    assertEquals(Options.parse(Array("--no-cache", "--cache", "a")).map(_.cache), Right(None))
+    assertEquals(Options.parse(Array("--cache", "a", "--no-cache")).map(_.cache), Right(None))
+  }
+
+  test("the noise margin defaults to five percent and must be a percentage") {
+    assertEquals(Options.parse(Array()).map(_.noisePct), Right(5.0))
+    assertEquals(Options.parse(Array("--noise", "12.5")).map(_.noisePct), Right(12.5))
+    assert(Options.parse(Array("--noise", "-1")).isLeft)
+  }
+
   test("an unknown flag is refused, as invalid rather than as help") {
     Options.parse(Array("--compcat")) match {
       case Left(Options.Invalid(text)) => assert(text.contains("--compcat"), text)

@@ -225,20 +225,24 @@ private[sbench] object Results {
       sbench = schema,
       version = BuildInfo.version,
       startedAtMs = startedAtMs,
-      environment = Environment(
-        Platform.name,
-        Platform.os,
-        Platform.arch,
-        Platform.cores,
-        Platform.runtime.toMap,
-        Platform.buildWarning.toList,
-      ),
+      environment = environment(),
       filter = filter,
       benchmarks = part.benchmarks,
       unloaded = part.unloaded,
       summary = Summary(tally.total, tally.failed, tally.unloaded),
     )
   }
+
+  /** What this process runs on. */
+  def environment(): Environment =
+    Environment(
+      Platform.name,
+      Platform.os,
+      Platform.arch,
+      Platform.cores,
+      Platform.runtime.toMap,
+      Platform.buildWarning.toList,
+    )
 
   private def settings(opts: Bench.Options): Settings =
     Settings(

@@ -40,6 +40,24 @@ final class Runner(
 
   private var warned = false
 
+  /** Where earlier runs are kept, if anywhere. */
+  private val historyPath: Option[String] = options.cache.map(_ + "/history.json")
+
+  /** Earlier runs, read once, when the first result is to be compared. One that
+    * cannot be read is said so and taken as empty.
+    */
+  private lazy val history: Option[History.Store] = historyPath.map { path =>
+    History
+      .load(path)
+      .recover { case error =>
+        out(reporter.error("cannot read earlier runs from " + path + ": " + error))
+        History.Store.empty
+      }
+      .get
+  }
+
+  private lazy val environment: Results.Environment = Results.environment()
+
   /** Measure one suite of the run, reporting each benchmark the options asked
     * for as it goes, where a suite they left out measures nothing.
     */
@@ -52,8 +70,10 @@ final class Runner(
       .collect(names.contains)
       .map { case (name, result) =>
         val entry = (Runner.key(suite, name), result)
-        out(reporter.line(entry))
-        recorded += Results.benchmark(entry._1, Runner.className(suite), suite.optionsOf(name), result)
+        val record = Results.benchmark(entry._1, Runner.className(suite), suite.optionsOf(name), result)
+        val change = history.flatMap(History.compare(_, environment, record, options.noisePct))
+        out(reporter.line(entry, change))
+        recorded += record
         entry
       }
       .toVector
@@ -93,6 +113,21 @@ final class Runner(
     * this one.
     */
   def conclude(gathered: Results.Part = Results.Part.none): String = {
+    val whole = part ++ gathered
+
+    // Kept for the next run, results of benchmarks left out of this one and all
+    val kept = for {
+      path <- historyPath
+      earlier <- history if whole.benchmarks.nonEmpty
+    } yield {
+      val updated = History.update(earlier, environment, whole.benchmarks, startedAtMs)
+
+      Attempt(Platform.writeFile(path, History.write(updated))) match {
+        case Success(_) => None
+        case Failure(error) => Some(synchronized(reporter.error("cannot keep results in " + path + ": " + error)))
+      }
+    }
+
     val saved = options.json.map { path =>
       val run = Results.run(startedAtMs, options.filter, part ++ gathered)
 
@@ -102,7 +137,7 @@ final class Runner(
       }
     }
 
-    (saved.toSeq :+ summary(gathered)).mkString("\n")
+    (kept.flatten.toSeq ++ saved.toSeq :+ summary(gathered)).mkString("\n")
   }
 
   /** Say what makes the whole run suspect before its first measurement, and

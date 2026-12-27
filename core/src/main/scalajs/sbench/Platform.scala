@@ -59,6 +59,16 @@ private[sbench] object Platform {
   /** Processor architecture Node.js reports, if it is Node.js. */
   def arch: Option[String] = processField("arch")
 
+  /** The text of the file at `path`, or nothing if there is no such file, which
+    * takes Node.js: a browser has no files to read.
+    */
+  def readFile(path: String): Option[String] = {
+    val fs = builtin("fs")
+    val resolved = builtin("path").resolve(path)
+    if (!fs.existsSync(resolved).asInstanceOf[Boolean]) None
+    else Some(fs.readFileSync(resolved, "utf8").asInstanceOf[String])
+  }
+
   /** Write `text` to the file at `path`, creating the directories it needs,
     * which takes Node.js: a browser has no files to write.
     */

@@ -40,6 +40,9 @@ object SBenchPlugin extends AutoPlugin {
   override def projectSettings: Compat.Settings =
     inConfig(Bench)(Defaults.testSettings) ++ Compat.settings(grouping) ++ Seq(
       Bench / testFrameworks := Seq(framework),
+      // Earlier runs are kept apart for every Scala version and platform, and
+      // what a run is given after these overrides them
+      Bench / testOptions += Tests.Argument(framework, "--cache", (crossTarget.value / "sbench").getAbsolutePath),
       Bench / parallelExecution := false,
       Bench / fork := true,
       Bench / testOnly / tags += Measuring -> 1,
@@ -51,12 +54,13 @@ object SBenchPlugin extends AutoPlugin {
       }.evaluated,
     )
 
-  /** Arguments with the file `--json` names made absolute against the build's
-    * root, where the command was typed: a benchmark process starts somewhere
-    * else on every platform.
+  /** Arguments with the paths `--json` and `--cache` name made absolute against
+    * the build's root, where the command was typed: a benchmark process starts
+    * somewhere else on every platform.
     */
   private def absolute(args: Seq[String], root: File): Seq[String] = args match {
-    case Seq("--json", path, rest @ _*) => Seq("--json", resolve(path, root)) ++ absolute(rest, root)
+    case Seq(option @ ("--json" | "--cache"), path, rest @ _*) =>
+      Seq(option, resolve(path, root)) ++ absolute(rest, root)
     case Seq(arg, rest @ _*) => arg +: absolute(rest, root)
     case _ => Nil
   }

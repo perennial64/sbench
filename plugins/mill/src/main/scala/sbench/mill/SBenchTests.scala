@@ -43,6 +43,13 @@ trait SBenchTests extends TestModule with JavaModule {
     }
   }
 
+  // Earlier runs are kept out of a task's own directory, which every run
+  // empties, and what a run is given after this overrides it
+  override def testArgsDefault: T[Seq[String]] = Task {
+    val cache = BuildCtx.workspaceRoot / "out" / "sbench" / moduleSegments.parts
+    super.testArgsDefault() ++ Seq("--cache", cache.toString)
+  }
+
   override def mvnDeps: T[Seq[Dep]] = Task {
     super.mvnDeps() :+ mvn"${BuildInfo.organization}::sbench-framework::${BuildInfo.version}"
   }
@@ -50,12 +57,13 @@ trait SBenchTests extends TestModule with JavaModule {
 
 object SBenchTests {
 
-  /** Arguments with the file `--json` names made absolute against the
-    * workspace, where the command was typed: tests run in a sandbox of their
-    * own.
+  /** Arguments with the paths `--json` and `--cache` name made absolute against
+    * the workspace, where the command was typed: tests run in a sandbox of
+    * their own.
     */
   private[mill] def absolute(args: Seq[String], root: os.Path): Seq[String] = args match {
-    case Seq("--json", path, rest*) => Seq("--json", os.Path(path, root).toString) ++ absolute(rest, root)
+    case Seq(option @ ("--json" | "--cache"), path, rest*) =>
+      Seq(option, os.Path(path, root).toString) ++ absolute(rest, root)
     case Seq(arg, rest*) => arg +: absolute(rest, root)
     case _ => Nil
   }

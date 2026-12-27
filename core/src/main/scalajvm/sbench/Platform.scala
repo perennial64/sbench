@@ -66,6 +66,13 @@ private[sbench] object Platform {
   /** Processor architecture the platform reports, if it does. */
   def arch: Option[String] = Option(System.getProperty("os.arch"))
 
+  /** The text of the file at `path`, or nothing if there is no such file. */
+  def readFile(path: String): Option[String] = {
+    val file = java.nio.file.Paths.get(path)
+    if (!java.nio.file.Files.exists(file)) None
+    else Some(new String(java.nio.file.Files.readAllBytes(file), java.nio.charset.StandardCharsets.UTF_8))
+  }
+
   /** Write `text` to the file at `path`, creating the directories it needs. */
   def writeFile(path: String, text: String): Unit = {
     val file = java.nio.file.Paths.get(path).toAbsolutePath

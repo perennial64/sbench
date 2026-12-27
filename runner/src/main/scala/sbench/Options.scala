@@ -15,12 +15,19 @@ import mainargs.arg
   *   Explicit override of whether to spell a result over several lines
   * @param json
   *   File to also write every result to, as JSON, once the run is over
+  * @param cache
+  *   Directory to keep results in between runs, to compare each benchmark with
+  *   its earlier runs
+  * @param noisePct
+  *   Changes from earlier runs smaller than this percentage count as noise
   */
 final case class Options(
     filter: Seq[String] = Nil,
     color: Option[Boolean] = None,
     detailed: Option[Boolean] = None,
     json: Option[String] = None,
+    cache: Option[String] = None,
+    noisePct: Double = History.defaultNoisePct,
 ) {
 
   /** Whether a benchmark, named as `SuiteLabel.benchName`, was asked for.
@@ -52,6 +59,12 @@ object Options {
       compact: Flag = Flag(),
       @arg(doc = "Also write every result to this file, as JSON")
       json: Option[String] = None,
+      @arg(doc = "Keep results in this directory, to compare each benchmark with its earlier runs")
+      cache: Option[String] = None,
+      @arg(name = "no-cache", doc = "Neither compare with earlier runs nor keep this one")
+      noCache: Flag = Flag(),
+      @arg(doc = "Count changes from earlier runs smaller than this percentage as noise (default 5)")
+      noise: Option[Double] = None,
       @arg(doc = "Print this help")
       help: Flag = Flag(),
   )
@@ -72,7 +85,9 @@ object Options {
   /** Try to parse [[Options]] from command line input. */
   def parse(args: Array[String]): Either[Refused, Options] =
     parser
-      .constructEither(args.toIndexedSeq, autoPrintHelpAndExit = None)
+      // A later option wins over an earlier one, as one a user adds over the
+      // defaults a build tool passes
+      .constructEither(args.toIndexedSeq, allowRepeats = true, autoPrintHelpAndExit = None)
       .left
       .map(Invalid(_))
       .flatMap(read)
@@ -83,7 +98,11 @@ object Options {
       for {
         color <- either(args.color, args.noColor, "--color", "--no-color")
         detailed <- either(args.detailed, args.compact, "--detailed", "--compact")
-      } yield Options(args.filter, color, detailed, args.json)
+        noise <- args.noise match {
+          case Some(pct) if !(pct >= 0.0 && pct < 100.0) => Left(Invalid(s"--noise must be a percentage, got $pct"))
+          case other => Right(other.getOrElse(History.defaultNoisePct))
+        }
+      } yield Options(args.filter, color, detailed, args.json, if (args.noCache.value) None else args.cache, noise)
 
   private def either(yes: Flag, no: Flag, yesName: String, noName: String): Either[Refused, Option[Boolean]] =
     if (yes.value && no.value) Left(Invalid(s"$yesName and $noName contradict each other"))

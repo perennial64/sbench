@@ -21,11 +21,13 @@ private[sbench] final class Reporter(
 
   private val width: Int = if (names.isEmpty) 0 else names.map(_.length).max
 
-  /** One measured benchmark, or the failure in its place. */
-  def line(measured: (String, Try[Bench.Result])): String = {
+  /** One measured benchmark, or the failure in its place, with how it compares
+    * with earlier runs if it does.
+    */
+  def line(measured: (String, Try[Bench.Result]), change: Option[History.Change] = None): String = {
     val (name, result) = measured
     val rendered = result match {
-      case Success(value) => if (detailed) detail(name, value) else compact(name, value)
+      case Success(value) => if (detailed) detail(name, value, change) else compact(name, value, change)
       case Failure(error) =>
         fansi.Str(
           fansi.Bold.On(fansi.Str(Reporter.pad(name, width))),
@@ -83,7 +85,7 @@ private[sbench] final class Reporter(
   }
 
   /** Several lines: the estimate with its interval, then what it rests on. */
-  private def detail(name: String, result: Bench.Result): fansi.Str = {
+  private def detail(name: String, result: Bench.Result, change: Option[History.Change]): fansi.Str = {
     val rows = Seq.newBuilder[fansi.Str]
 
     rows += triple(
@@ -116,6 +118,8 @@ private[sbench] final class Reporter(
 
     rows += fansi.Color.DarkGray("plan:") ++ fansi.Str("   ") ++ fansi.Str(plan(result))
 
+    change.foreach(change => rows += fansi.Color.DarkGray("change:") ++ fansi.Str(" ") ++ Reporter.changeDetail(change))
+
     val lines = rows.result()
     val head = fansi.Bold.On(fansi.Str(Reporter.pad(name, width))) ++ fansi.Str("  ") ++ lines.head
     lines.tail.foldLeft(head)((acc, row) =>
@@ -124,7 +128,7 @@ private[sbench] final class Reporter(
   }
 
   /** One line: the estimate, how far it is to be trusted, and what it took. */
-  private def compact(name: String, result: Bench.Result): fansi.Str = {
+  private def compact(name: String, result: Bench.Result, change: Option[History.Change]): fansi.Str = {
     val error =
       if (result.estimateNs == 0.0) ""
       else " +-" + Reporter.sig(result.errorNs / result.estimateNs * 100.0) + "%"
@@ -139,6 +143,7 @@ private[sbench] final class Reporter(
       if (unsettled(result)) fansi.Color.Yellow(fansi.Str(error)) else fansi.Str(error),
       fansi.Color.DarkGray("  " + plan(result)),
       if (unsettled(result)) fansi.Color.Yellow(fansi.Str(trailer)) else fansi.Str(trailer),
+      change.fold(fansi.Str(""))(change => fansi.Str("  ") ++ Reporter.changeBrief(change)),
     )
   }
 
@@ -182,6 +187,54 @@ private[sbench] final class Reporter(
 }
 
 private[sbench] object Reporter {
+
+  /** How a result compares with earlier runs, in a few words. */
+  def changeBrief(change: History.Change): fansi.Str = change match {
+    case compared: History.Compared =>
+      paint(compared.verdict)(percent(compared.ratio) + " " + compared.verdict.word)
+    case History.Restarted(_) => fansi.Color.DarkGray("new baseline")
+  }
+
+  /** How a result compares with earlier runs, with what it rests on. */
+  def changeDetail(change: History.Change): fansi.Str = change match {
+    case compared: History.Compared =>
+      val against = if (compared.runs == 1) "the last run" else "the median of the last " + compared.runs + " runs"
+      fansi.Str(
+        fansi.Str("["),
+        fansi.Str(percent(compared.low)),
+        fansi.Str(" "),
+        fansi.Bold.On(fansi.Str(percent(compared.ratio))),
+        fansi.Str(" "),
+        fansi.Str(percent(compared.high)),
+        fansi.Str("]  "),
+        paint(compared.verdict)(compared.verdict.word),
+        fansi.Color.DarkGray(" against " + against + ", noise " + plain(compared.noisePct) + "%"),
+      )
+    case History.Restarted(reason) => fansi.Color.DarkGray("new baseline, " + reason)
+  }
+
+  private def paint(verdict: History.Verdict)(text: String): fansi.Str = verdict match {
+    case History.Verdict.Slower => fansi.Color.Red(text)
+    case History.Verdict.Faster => fansi.Color.Green(text)
+    case History.Verdict.Same => fansi.Color.DarkGray(text)
+    case History.Verdict.Uncertain => fansi.Color.Yellow(text)
+  }
+
+  /** A number without the zeros its significant digits would trail. */
+  private def plain(value: Double): String = {
+    val text = sig(value)
+    if (text.contains('.')) text.reverse.dropWhile(_ == '0').dropWhile(_ == '.').reverse else text
+  }
+
+  /** A ratio as a signed change in percent. Beyond ten times as slow it says
+    * only that: such a bound comes of an earlier interval reaching down to
+    * nothing, and its digits would mean nothing either.
+    */
+  private def percent(ratio: Double): String = {
+    val change = (ratio - 1.0) * 100.0
+    if (!(change <= 1000.0)) ">+1000%"
+    else (if (change >= 0.0) "+" else "-") + plain(math.abs(change)) + "%"
+  }
 
   /** Why a result should not be taken at face value, which turns its line
     * yellow: samples spread by a tenth or more, more than one in ten of them
