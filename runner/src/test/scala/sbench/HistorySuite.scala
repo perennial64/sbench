@@ -85,7 +85,7 @@ class HistorySuite extends munit.FunSuite {
     compare(runs, result(12)) match {
       case Some(compared: History.Compared) =>
         assertEqualsDouble(compared.ratio, 1.2, 1e-9)
-        assertEquals(compared.runs, 5)
+        assertEquals(compared.against, History.Runs(5))
         assertEquals(compared.noisePct, History.defaultNoisePct)
       case other => fail(s"expected a comparison, got $other")
     }
@@ -146,12 +146,62 @@ class HistorySuite extends munit.FunSuite {
 
   test("a change shows as a signed percentage, and one past ten times as slow only as such") {
     def shown(ratio: Double) =
-      Reporter.changeBrief(History.Compared(ratio, ratio, ratio, 1, 5.0, Verdict.Uncertain)).plainText
+      Reporter.changeBrief(History.Compared(ratio, ratio, ratio, History.Runs(1), 5.0, Verdict.Uncertain)).plainText
 
     assertEquals(shown(1.082), "+8.2% uncertain")
     assertEquals(shown(0.5), "-50% uncertain")
     assertEquals(shown(1e9), ">+1000% uncertain")
     assertEquals(shown(Double.PositiveInfinity), ">+1000% uncertain")
+  }
+
+  test("a named baseline is compared with as a single run, and says so") {
+    val baseline = History.update(History.Store.empty, environment, Seq(result(10)), 1L, keep = 1)
+
+    History.compareWith("main", baseline, environment, result(12), History.defaultNoisePct) match {
+      case Some(compared: History.Compared) =>
+        assertEquals(compared.against, History.Named("main"))
+        assertEquals(compared.verdict, Verdict.Slower)
+      case other => fail(s"expected a comparison, got $other")
+    }
+    assertEquals(History.compareWith("main", baseline, environment, result(10, name = "S.other"), 5.0), None)
+    assertEquals(
+      History.compareWith("main", baseline, environment.copy(cores = 4), result(10), 5.0),
+      Some(History.Incomparable("main", "core count changed")),
+    )
+  }
+
+  test("saving a baseline keeps the last result of each benchmark, and the rest it had") {
+    val earlier = History.update(History.Store.empty, environment, Seq(result(1), result(7, name = "S.other")), 1L, 1)
+    val saved = History.update(earlier, environment, Seq(result(2)), 2L, keep = 1)
+
+    assertEquals(saved.track("S.b").get.points.map(_.ns), Seq(2.0))
+    assertEquals(saved.track("S.other").get.points.map(_.ns), Seq(7.0))
+  }
+
+  test("a change spells out time, throughput with its ends swapped, or why it was not compared") {
+    val compared = History.Compared(1.25, 1.2, 1.3, History.Named("main"), 5.0, Verdict.Slower)
+    def rows(change: History.Change, throughput: Boolean) =
+      Reporter.changeRows(change, throughput).map(_.plainText).toList
+
+    assertEquals(
+      rows(compared, throughput = false),
+      List("change: [+20% +25% +30%]  slower against baseline main, noise 5%"),
+    )
+    assertEquals(
+      rows(compared, throughput = true),
+      List(
+        "change: time  [+20% +25% +30%]  slower against baseline main, noise 5%",
+        "        thrpt [-23.08% -20% -16.67%]",
+      ),
+    )
+    assertEquals(
+      rows(History.Incomparable("main", "settings changed"), throughput = false),
+      List("change: not compared with baseline main, settings changed"),
+    )
+    assertEquals(
+      rows(History.Restarted("core count changed"), throughput = true),
+      List("change: history restarted, core count changed"),
+    )
   }
 
   test("a history reads back as it was written") {

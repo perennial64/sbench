@@ -73,6 +73,19 @@ class OptionsSuite extends munit.FunSuite {
     assertEquals(Options.parse(Array("--cache", "a", "--no-cache")).map(_.cache), Right(None))
   }
 
+  test("baselines are named plainly and kept in the cache") {
+    assertEquals(
+      Options
+        .parse(Array("--cache", "c", "--save-baseline", "main", "--baseline", "v0.1.0"))
+        .map(o => (o.saveBaseline, o.baseline)),
+      Right((Some("main"), Some("v0.1.0"))),
+    )
+    assert(Options.parse(Array("--cache", "c", "--baseline", "../escape")).isLeft)
+    assert(Options.parse(Array("--cache", "c", "--save-baseline", ".hidden")).isLeft)
+    assert(Options.parse(Array("--baseline", "main")).isLeft)
+    assert(Options.parse(Array("--cache", "c", "--no-cache", "--save-baseline", "main")).isLeft)
+  }
+
   test("the noise margin defaults to five percent and must be a percentage") {
     assertEquals(Options.parse(Array()).map(_.noisePct), Right(5.0))
     assertEquals(Options.parse(Array("--noise", "12.5")).map(_.noisePct), Right(12.5))

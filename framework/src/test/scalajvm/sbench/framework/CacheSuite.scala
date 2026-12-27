@@ -14,10 +14,12 @@ import sbt.testing.TaskDef
 class CacheSuite extends munit.FunSuite {
 
   /** Run `Tiny` with `args`, returning what was logged, line by line. */
-  private def run(args: String*): Seq[String] = {
+  private def run(args: String*): Seq[String] = runSuite("sbench.framework.Tiny", args: _*)
+
+  private def runSuite(suite: String, args: String*): Seq[String] = {
     val framework = new Framework
     val runner = framework.runner(args.toArray, Array.empty, getClass.getClassLoader)
-    val task = new TaskDef("sbench.framework.Tiny", framework.fingerprints().head, false, Array(new SuiteSelector))
+    val task = new TaskDef(suite, framework.fingerprints().head, false, Array(new SuiteSelector))
     val logged = collection.mutable.Buffer.empty[String]
     val logger = new Logger {
       def ansiCodesSupported(): Boolean = false
@@ -67,6 +69,38 @@ class CacheSuite extends munit.FunSuite {
     assert(change.endsWith("against the last run, noise 5%"), change)
   }
 
+  test("a run kept as a baseline is compared with by name, and the baseline left as it was") {
+    val dir = Files.createTempDirectory("sbench-cache")
+    val saving = run("--no-color", "--cache", dir.toString, "--save-baseline", "main")
+    val kept = Files.readAllBytes(dir.resolve("baselines/main.json"))
+
+    val logged = run("--no-color", "--detailed", "--cache", dir.toString, "--baseline", "main")
+    val change = logged.find(_.trim.startsWith("change:")).getOrElse(fail(logged.mkString("\n")))
+
+    assert(saving.contains("kept as baseline main"), saving)
+    assert(change.endsWith("against baseline main, noise 5%"), change)
+    assert(java.util.Arrays.equals(Files.readAllBytes(dir.resolve("baselines/main.json")), kept))
+  }
+
+  test("a baseline that does not exist is said so, and the run goes on uncompared") {
+    val dir = Files.createTempDirectory("sbench-cache")
+    val logged = run("--no-color", "--compact", "--cache", dir.toString, "--baseline", "nope")
+
+    assert(logged.exists(_.startsWith("no baseline named nope in ")), logged)
+    assertEquals(verdictOf(logged.find(_.startsWith("Tiny.adds")).get), None)
+    assertEquals(logged.last, "1 benchmark")
+  }
+
+  test("a benchmark that declared its work shows its change in throughput too") {
+    val dir = Files.createTempDirectory("sbench-cache")
+    runSuite("sbench.framework.Counted", "--no-color", "--cache", dir.toString)
+    val logged = runSuite("sbench.framework.Counted", "--no-color", "--detailed", "--cache", dir.toString)
+    val at = logged.indexWhere(_.trim.startsWith("change: time"))
+
+    assert(at >= 0, logged.mkString("\n"))
+    assert(logged(at + 1).trim.startsWith("thrpt ["), logged.mkString("\n"))
+  }
+
   test("earlier runs that cannot be read are said so, and the run goes on and starts over") {
     val dir = Files.createTempDirectory("sbench-cache")
     Files.write(dir.resolve("history.json"), "not json".getBytes("UTF-8"))
@@ -76,5 +110,17 @@ class CacheSuite extends munit.FunSuite {
     assert(logged.exists(_.startsWith("cannot read earlier runs from ")), logged)
     assertEquals(logged.last, "1 benchmark")
     assertEquals(history(dir).track("Tiny.adds").map(_.points.length), Some(1))
+  }
+}
+
+object Counted extends sbench.Suite {
+  bench(
+    "adds",
+    warmup = scala.concurrent.duration.Duration.Zero,
+    samples = 2,
+    batch = sbench.Bench.Batch.Fixed(1),
+    work = sbench.Bench.Work.Ops(1000),
+  ) {
+    for (seed <- sbench.Input.perTrial(1)) yield seed + 1
   }
 }

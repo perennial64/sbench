@@ -118,7 +118,7 @@ private[sbench] final class Reporter(
 
     rows += fansi.Color.DarkGray("plan:") ++ fansi.Str("   ") ++ fansi.Str(plan(result))
 
-    change.foreach(change => rows += fansi.Color.DarkGray("change:") ++ fansi.Str(" ") ++ Reporter.changeDetail(change))
+    change.foreach(change => rows ++= Reporter.changeRows(change, throughput = result.throughput.isDefined))
 
     val lines = rows.result()
     val head = fansi.Bold.On(fansi.Str(Reporter.pad(name, width))) ++ fansi.Str("  ") ++ lines.head
@@ -192,26 +192,52 @@ private[sbench] object Reporter {
   def changeBrief(change: History.Change): fansi.Str = change match {
     case compared: History.Compared =>
       paint(compared.verdict)(percent(compared.ratio) + " " + compared.verdict.word)
-    case History.Restarted(_) => fansi.Color.DarkGray("new baseline")
+    case History.Restarted(_) => fansi.Color.DarkGray("history restarted")
+    case History.Incomparable(_, _) => fansi.Color.DarkGray("not compared")
   }
 
-  /** How a result compares with earlier runs, with what it rests on. */
-  def changeDetail(change: History.Change): fansi.Str = change match {
-    case compared: History.Compared =>
-      val against = if (compared.runs == 1) "the last run" else "the median of the last " + compared.runs + " runs"
-      fansi.Str(
-        fansi.Str("["),
-        fansi.Str(percent(compared.low)),
-        fansi.Str(" "),
-        fansi.Bold.On(fansi.Str(percent(compared.ratio))),
-        fansi.Str(" "),
-        fansi.Str(percent(compared.high)),
-        fansi.Str("]  "),
-        paint(compared.verdict)(compared.verdict.word),
-        fansi.Color.DarkGray(" against " + against + ", noise " + plain(compared.noisePct) + "%"),
-      )
-    case History.Restarted(reason) => fansi.Color.DarkGray("new baseline, " + reason)
+  /** How a result compares with earlier runs, with what it rests on: the change
+    * in time and, for a benchmark that declared its work, in throughput, whose
+    * ends swap over as they do for the estimate.
+    */
+  def changeRows(change: History.Change, throughput: Boolean): Seq[fansi.Str] = {
+    val label = fansi.Color.DarkGray("change:") ++ fansi.Str(" ")
+    val indent = fansi.Str(" " * "change: ".length)
+
+    change match {
+      case compared: History.Compared =>
+        val against = compared.against match {
+          case History.Runs(1) => "the last run"
+          case History.Runs(count) => "the median of the last " + count + " runs"
+          case History.Named(name) => "baseline " + name
+        }
+        val verdict = fansi.Str("  ") ++ paint(compared.verdict)(compared.verdict.word) ++
+          fansi.Color.DarkGray(" against " + against + ", noise " + plain(compared.noisePct) + "%")
+        val time = bounds(compared.low, compared.ratio, compared.high)
+
+        if (!throughput) Seq(label ++ time ++ verdict)
+        else
+          Seq(
+            label ++ fansi.Color.DarkGray("time  ") ++ time ++ verdict,
+            indent ++ fansi.Color
+              .DarkGray("thrpt ") ++ bounds(1.0 / compared.high, 1.0 / compared.ratio, 1.0 / compared.low),
+          )
+      case History.Restarted(reason) => Seq(label ++ fansi.Color.DarkGray("history restarted, " + reason))
+      case History.Incomparable(name, reason) =>
+        Seq(label ++ fansi.Color.DarkGray("not compared with baseline " + name + ", " + reason))
+    }
   }
+
+  private def bounds(low: Double, mid: Double, high: Double): fansi.Str =
+    fansi.Str(
+      fansi.Str("["),
+      fansi.Str(percent(low)),
+      fansi.Str(" "),
+      fansi.Bold.On(fansi.Str(percent(mid))),
+      fansi.Str(" "),
+      fansi.Str(percent(high)),
+      fansi.Str("]"),
+    )
 
   private def paint(verdict: History.Verdict)(text: String): fansi.Str = verdict match {
     case History.Verdict.Slower => fansi.Color.Red(text)

@@ -61,22 +61,40 @@ private[sbench] object History {
   /** How a result compares with the history of its benchmark. */
   sealed trait Change
 
-  /** Compared with the median of `runs` earlier runs.
+  /** Compared with earlier results.
     *
     * @param ratio
-    *   This run's estimate over that median
+    *   This run's estimate over the earlier one
     * @param low
-    *   Low end of the ratio, from this run's interval
+    *   Low end of the ratio, from both intervals
     * @param high
-    *   High end of the ratio, from this run's interval
+    *   High end of the ratio, from both intervals
     * @param noisePct
     *   Margin within which a change counts as noise
     */
-  final case class Compared(ratio: Double, low: Double, high: Double, runs: Int, noisePct: Double, verdict: Verdict)
-      extends Change
+  final case class Compared(
+      ratio: Double,
+      low: Double,
+      high: Double,
+      against: Against,
+      noisePct: Double,
+      verdict: Verdict,
+  ) extends Change
 
   /** Not compared, the history having started over for `reason`. */
   final case class Restarted(reason: String) extends Change
+
+  /** Not compared with the named baseline, for `reason`. */
+  final case class Incomparable(baseline: String, reason: String) extends Change
+
+  /** What a result was compared with. */
+  sealed trait Against
+
+  /** The median of the last `count` runs. */
+  final case class Runs(count: Int) extends Against
+
+  /** The baseline kept under `name`. */
+  final case class Named(name: String) extends Against
 
   sealed abstract class Verdict(val word: String)
 
@@ -123,7 +141,30 @@ private[sbench] object History {
       change <- incomparable(track, environment, result.settings) match {
         case Some(reason) => Some(Restarted(reason))
         case None if track.points.isEmpty || estimate.ns <= 0.0 => None
-        case None => Some(compared(track.points, estimate, settled = result.unsettled.isEmpty, floorPct))
+        case None =>
+          val against = Runs(track.points.length)
+          Some(compared(track.points, estimate, settled = result.unsettled.isEmpty, floorPct, against))
+      }
+    } yield change
+
+  /** How `result` compares with the baseline kept as `name`, if that baseline
+    * has the benchmark. A baseline taken on something else or with other
+    * settings is not compared with, and says why.
+    */
+  def compareWith(
+      name: String,
+      baseline: Store,
+      environment: Results.Environment,
+      result: Results.Benchmark,
+      floorPct: Double,
+  ): Option[Change] =
+    for {
+      track <- baseline.track(result.name)
+      estimate <- result.estimate
+      change <- incomparable(track, environment, result.settings) match {
+        case Some(reason) => Some(Incomparable(name, reason))
+        case None if track.points.isEmpty || estimate.ns <= 0.0 => None
+        case None => Some(compared(track.points, estimate, settled = result.unsettled.isEmpty, floorPct, Named(name)))
       }
     } yield change
 
@@ -131,7 +172,13 @@ private[sbench] object History {
     * benchmark's history over when it ran on something else or with other
     * settings. Failures and benchmarks this run left out keep what they had.
     */
-  def update(store: Store, environment: Results.Environment, results: Seq[Results.Benchmark], atMs: Long): Store = {
+  def update(
+      store: Store,
+      environment: Results.Environment,
+      results: Seq[Results.Benchmark],
+      atMs: Long,
+      keep: Int = kept,
+  ): Store = {
     val measured = results.flatMap(result => result.estimate.filter(_ => result.status == "ok").map(result -> _))
     val updated = measured.map { case (result, estimate) =>
       val point = Point(estimate.ns, estimate.lowNs, estimate.highNs, atMs)
@@ -141,7 +188,7 @@ private[sbench] object History {
         .map(_.points)
         .getOrElse(Nil)
 
-      Track(result.name, environment, result.settings, (earlier :+ point).takeRight(kept))
+      Track(result.name, environment, result.settings, (earlier :+ point).takeRight(keep))
     }
     val names = updated.map(_.name).toSet
 
@@ -169,7 +216,13 @@ private[sbench] object History {
     else None
   }
 
-  private def compared(points: Seq[Point], estimate: Results.Estimate, settled: Boolean, floorPct: Double): Compared = {
+  private def compared(
+      points: Seq[Point],
+      estimate: Results.Estimate,
+      settled: Boolean,
+      floorPct: Double,
+      against: Against,
+  ): Compared = {
     val baseline = median(points.map(_.ns))
     val noisePct = math.max(floorPct, spreadPct(points.map(_.ns)))
     val margin = noisePct / 100.0
@@ -190,7 +243,7 @@ private[sbench] object History {
       else if (high < 1.0 - margin) Verdict.Faster
       else Verdict.Uncertain
 
-    Compared(ratio, low, high, points.length, noisePct, verdict)
+    Compared(ratio, low, high, against, noisePct, verdict)
   }
 
   /** How far a benchmark wanders from run to run, in percent: three robust
@@ -212,5 +265,12 @@ private[sbench] object History {
   }
 
   /** The history at `path`, empty if there is none yet. */
-  def load(path: String): Try[Store] = Try(Platform.readFile(path).map(read).getOrElse(Store.empty))
+  def load(path: String): Try[Store] = loadExisting(path).map(_.getOrElse(Store.empty))
+
+  /** What is kept at `path`, or nothing if nothing is. */
+  def loadExisting(path: String): Try[Option[Store]] = Try(Platform.readFile(path).map(read))
+
+  /** Whether a baseline may be named so: a file name, and nothing more. */
+  def validName(name: String): Boolean =
+    name.nonEmpty && !name.startsWith(".") && name.forall(char => char.isLetterOrDigit || "._-".contains(char))
 }

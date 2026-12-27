@@ -20,6 +20,10 @@ import mainargs.arg
   *   its earlier runs
   * @param noisePct
   *   Changes from earlier runs smaller than this percentage count as noise
+  * @param saveBaseline
+  *   Name to also keep this run's results under, as a baseline to compare with
+  * @param baseline
+  *   Name of the baseline to compare with, rather than with recent runs
   */
 final case class Options(
     filter: Seq[String] = Nil,
@@ -28,6 +32,8 @@ final case class Options(
     json: Option[String] = None,
     cache: Option[String] = None,
     noisePct: Double = History.defaultNoisePct,
+    saveBaseline: Option[String] = None,
+    baseline: Option[String] = None,
 ) {
 
   /** Whether a benchmark, named as `SuiteLabel.benchName`, was asked for.
@@ -65,6 +71,10 @@ object Options {
       noCache: Flag = Flag(),
       @arg(doc = "Count changes from earlier runs smaller than this percentage as noise (default 5)")
       noise: Option[Double] = None,
+      @arg(name = "save-baseline", doc = "Also keep this run's results as the baseline of this name")
+      saveBaseline: Option[String] = None,
+      @arg(doc = "Compare with the baseline of this name rather than with recent runs")
+      baseline: Option[String] = None,
       @arg(doc = "Print this help")
       help: Flag = Flag(),
   )
@@ -102,7 +112,16 @@ object Options {
           case Some(pct) if !(pct >= 0.0 && pct < 100.0) => Left(Invalid(s"--noise must be a percentage, got $pct"))
           case other => Right(other.getOrElse(History.defaultNoisePct))
         }
-      } yield Options(args.filter, color, detailed, args.json, if (args.noCache.value) None else args.cache, noise)
+        cache = if (args.noCache.value) None else args.cache
+        _ <- (args.saveBaseline.toList ++ args.baseline).find(!History.validName(_)) match {
+          case Some(name) => Left(Invalid(s"a baseline is named with letters, digits, '.', '_' and '-', not '$name'"))
+          case None => Right(())
+        }
+        _ <-
+          if (cache.isEmpty && (args.saveBaseline.isDefined || args.baseline.isDefined))
+            Left(Invalid("baselines are kept in the cache directory: give --cache <dir>, or leave out --no-cache"))
+          else Right(())
+      } yield Options(args.filter, color, detailed, args.json, cache, noise, args.saveBaseline, args.baseline)
 
   private def either(yes: Flag, no: Flag, yesName: String, noName: String): Either[Refused, Option[Boolean]] =
     if (yes.value && no.value) Left(Invalid(s"$yesName and $noName contradict each other"))

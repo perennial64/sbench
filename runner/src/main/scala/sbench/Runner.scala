@@ -56,7 +56,28 @@ final class Runner(
       .get
   }
 
+  /** The baseline asked to be compared with, read once. One that does not exist
+    * or cannot be read is said so, and nothing is compared.
+    */
+  private lazy val reference: Option[History.Store] =
+    for {
+      name <- options.baseline
+      path <- baselinePath(name)
+      store <- History.loadExisting(path) match {
+        case Success(Some(store)) => Some(store)
+        case Success(None) =>
+          out(reporter.error(s"no baseline named $name in $path: keep one first with --save-baseline $name"))
+          None
+        case Failure(error) =>
+          out(reporter.error(s"cannot read baseline $name from $path: $error"))
+          None
+      }
+    } yield store
+
   private lazy val environment: Results.Environment = Results.environment()
+
+  /** Where the baseline of a name is kept, if anywhere. */
+  private def baselinePath(name: String): Option[String] = options.cache.map(_ + "/baselines/" + name + ".json")
 
   /** Measure one suite of the run, reporting each benchmark the options asked
     * for as it goes, where a suite they left out measures nothing.
@@ -71,7 +92,10 @@ final class Runner(
       .map { case (name, result) =>
         val entry = (Runner.key(suite, name), result)
         val record = Results.benchmark(entry._1, Runner.className(suite), suite.optionsOf(name), result)
-        val change = history.flatMap(History.compare(_, environment, record, options.noisePct))
+        val change = options.baseline match {
+          case Some(name) => reference.flatMap(History.compareWith(name, _, environment, record, options.noisePct))
+          case None => history.flatMap(History.compare(_, environment, record, options.noisePct))
+        }
         out(reporter.line(entry, change))
         recorded += record
         entry
@@ -128,6 +152,22 @@ final class Runner(
       }
     }
 
+    // A baseline keeps one result per benchmark, the last one saved
+    val baselined = for {
+      name <- options.saveBaseline
+      path <- baselinePath(name) if whole.benchmarks.nonEmpty
+    } yield {
+      val written = Attempt {
+        val earlier = History.loadExisting(path).get.getOrElse(History.Store.empty)
+        Platform.writeFile(path, History.write(History.update(earlier, environment, whole.benchmarks, startedAtMs, 1)))
+      }
+
+      synchronized(written match {
+        case Success(_) => reporter.note(s"kept as baseline $name")
+        case Failure(error) => reporter.error(s"cannot keep baseline $name in $path: $error")
+      })
+    }
+
     val saved = options.json.map { path =>
       val run = Results.run(startedAtMs, options.filter, part ++ gathered)
 
@@ -137,7 +177,7 @@ final class Runner(
       }
     }
 
-    (kept.flatten.toSeq ++ saved.toSeq :+ summary(gathered)).mkString("\n")
+    (kept.flatten.toSeq ++ baselined.toSeq ++ saved.toSeq :+ summary(gathered)).mkString("\n")
   }
 
   /** Say what makes the whole run suspect before its first measurement, and
